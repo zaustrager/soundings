@@ -1,0 +1,421 @@
+{
+  "city": {
+    "slug": "harborview-ma",
+    "name": "Harborview",
+    "stateOrRegion": "MA",
+    "foundedYear": 1794,
+    "motto": "By Tide and Timber",
+    "profile": "coastal_port",
+    "notes": "North Shore fishing port and former worsted-mill town. Tax base split between Pier 2 maritime leases and converted canal lofts.",
+    "mapScaleUnit": "mi",
+    "mapBackgroundOpacity": 0.35
+  },
+  "eras": [
+    { "id": "1920", "label": "1920", "year": 1920 },
+    { "id": "1965", "label": "1965", "year": 1965 },
+    { "id": "2000", "label": "2000", "year": 2000 },
+    { "id": "2026", "label": "2026 — Current", "year": 2026, "isCurrent": true }
+  ],
+  "geography": {
+    "water": [
+      {
+        "id": "harborview-bay",
+        "name": "Harborview Bay",
+        "kind": "harbor",
+        "points": [
+          { "x": 27.5, "y": 0 },
+          { "x": 32, "y": 0 },
+          { "x": 32, "y": 22 },
+          { "x": 19, "y": 22 },
+          { "x": 21.5, "y": 19.5 },
+          { "x": 24.5, "y": 18.2 },
+          { "x": 26.8, "y": 16.5 },
+          { "x": 26.2, "y": 14.2 },
+          { "x": 27.8, "y": 11.5 },
+          { "x": 26.5, "y": 8.0 },
+          { "x": 28.0, "y": 4.0 }
+        ]
+      },
+      {
+        "id": "millbrook-stream",
+        "name": "Millbrook Canal",
+        "kind": "river",
+        "points": [
+          { "x": 0, "y": 8.5 },
+          { "x": 5.5, "y": 9.2 },
+          { "x": 11.0, "y": 10.6 },
+          { "x": 16.5, "y": 11.4 },
+          { "x": 21.5, "y": 12.8 },
+          { "x": 26.8, "y": 14.6 }
+        ]
+      }
+    ],
+    "parks": [
+      {
+        "id": "reservoir-conservation",
+        "name": "Reservoir Ridge Conservation",
+        "points": [
+          { "x": 14.5, "y": 1.6 },
+          { "x": 21.8, "y": 1.8 },
+          { "x": 22.4, "y": 5.4 },
+          { "x": 15.2, "y": 5.2 }
+        ]
+      },
+      {
+        "id": "elm-ridge-common",
+        "name": "Elm Ridge Common",
+        "points": [
+          { "x": 8.8, "y": 15.0 },
+          { "x": 11.4, "y": 15.0 },
+          { "x": 11.4, "y": 16.8 },
+          { "x": 8.8, "y": 16.8 }
+        ]
+      }
+    ],
+    "roads": [
+      {
+        "id": "route-1a-bypass",
+        "name": "Route 1A Bypass",
+        "tier": "primary",
+        "points": [
+          { "x": 1.5, "y": 5.0 },
+          { "x": 10.0, "y": 6.4 },
+          { "x": 17.5, "y": 6.8 },
+          { "x": 25.5, "y": 8.2 }
+        ]
+      },
+      {
+        "id": "canal-wharf-corridor",
+        "name": "Foundry & Wharf Corridor",
+        "tier": "primary",
+        "points": [
+          { "x": 3.0, "y": 17.5 },
+          { "x": 9.0, "y": 15.5 },
+          { "x": 14.5, "y": 12.2 },
+          { "x": 21.0, "y": 14.0 },
+          { "x": 26.2, "y": 16.2 }
+        ]
+      },
+      {
+        "id": "elm-ridge-ave",
+        "name": "Elm Ridge Ave",
+        "tier": "secondary",
+        "points": [
+          { "x": 8.5, "y": 6.2 },
+          { "x": 9.0, "y": 13.5 },
+          { "x": 7.2, "y": 19.8 }
+        ]
+      },
+      {
+        "id": "canal-walk",
+        "name": "Canal Walk",
+        "tier": "secondary",
+        "points": [
+          { "x": 12.5, "y": 9.5 },
+          { "x": 15.0, "y": 12.0 },
+          { "x": 16.2, "y": 16.0 }
+        ]
+      },
+      {
+        "id": "market-wharf-st",
+        "name": "Wharf Street",
+        "tier": "secondary",
+        "points": [
+          { "x": 20.5, "y": 11.2 },
+          { "x": 21.2, "y": 14.0 },
+          { "x": 25.0, "y": 16.0 },
+          { "x": 24.5, "y": 18.0 }
+        ]
+      }
+    ]
+  },
+  "wards": [
+    {
+      "id": "millbrook",
+      "name": "Millbrook",
+      "population": 8420,
+      "historicalPeakPopulation": 12800,
+      "historicalPeakYear": 1950,
+      "medianRent": 1480,
+      "foundedYear": 1848,
+      "zoning": "Mill / MF-2",
+      "areaSqMi": 1.8,
+      "summary": "Brick textile canal district undergoing slow adaptive reuse into light workshops and loft apartments.",
+      "mapX": 14.8,
+      "mapY": 10.6,
+      "polygon": [
+        { "x": 10.8, "y": 7.6 },
+        { "x": 19.2, "y": 8.0 },
+        { "x": 19.0, "y": 14.6 },
+        { "x": 11.2, "y": 14.2 }
+      ],
+      "snapshots": {
+        "1920": { "population": 10900 },
+        "1965": { "population": 11400 },
+        "2000": { "population": 7850 }
+      }
+    },
+    {
+      "id": "harborfront",
+      "name": "Harborfront",
+      "population": 6150,
+      "historicalPeakPopulation": 7400,
+      "historicalPeakYear": 1930,
+      "medianRent": 2150,
+      "foundedYear": 1794,
+      "zoning": "Waterfront / W-1",
+      "areaSqMi": 1.2,
+      "summary": "Working fishing pier, municipal ferry slip, customs house, and salt-weathered brick storefronts.",
+      "mapX": 23.2,
+      "mapY": 12.6,
+      "polygon": [
+        { "x": 19.0, "y": 9.5 },
+        { "x": 27.2, "y": 9.8 },
+        { "x": 26.6, "y": 16.5 },
+        { "x": 24.4, "y": 18.2 },
+        { "x": 19.0, "y": 17.8 }
+      ],
+      "snapshots": {
+        "1920": { "population": 7100 },
+        "1965": { "population": 6400 },
+        "2000": { "population": 5620 }
+      }
+    },
+    {
+      "id": "west-end",
+      "name": "West End",
+      "population": 11340,
+      "historicalPeakPopulation": 11900,
+      "historicalPeakYear": 1970,
+      "medianRent": 1690,
+      "foundedYear": 1882,
+      "zoning": "Residential / R-3",
+      "areaSqMi": 2.1,
+      "summary": "Triple-decker neighborhoods, parish halls, and the main public school corridor along Elm Ridge.",
+      "mapX": 7.4,
+      "mapY": 16.2,
+      "polygon": [
+        { "x": 2.6, "y": 10.6 },
+        { "x": 11.2, "y": 11.0 },
+        { "x": 12.2, "y": 19.8 },
+        { "x": 2.8, "y": 19.6 }
+      ],
+      "snapshots": {
+        "1920": { "population": 8900 },
+        "1965": { "population": 11650 },
+        "2000": { "population": 10980 }
+      }
+    },
+    {
+      "id": "north-hills",
+      "name": "North Hills",
+      "population": 4890,
+      "historicalPeakPopulation": 4890,
+      "historicalPeakYear": 2024,
+      "medianRent": 2420,
+      "foundedYear": 1954,
+      "zoning": "Ridge / R-1",
+      "areaSqMi": 4.4,
+      "summary": "Granite ridge suburbs bordering the municipal reservoir watershed and wooded conservation parcels.",
+      "mapX": 14.0,
+      "mapY": 4.2,
+      "polygon": [
+        { "x": 4.5, "y": 1.6 },
+        { "x": 24.8, "y": 1.8 },
+        { "x": 25.4, "y": 8.2 },
+        { "x": 10.8, "y": 7.6 },
+        { "x": 4.2, "y": 7.2 }
+      ],
+      "snapshots": {
+        "1965": { "population": 2840 },
+        "2000": { "population": 4310 }
+      }
+    }
+  ],
+  "institutions": [
+    {
+      "id": "harborview-high",
+      "name": "Harborview High School",
+      "category": "school",
+      "wardId": "west-end",
+      "foundedYear": 1928,
+      "staffCount": 112,
+      "annualBudget": 14200000,
+      "status": "Active",
+      "address": "410 Elm Ridge Ave",
+      "mapX": 8.2,
+      "mapY": 13.6
+    },
+    {
+      "id": "station-1-harborfront",
+      "name": "Engine Co. 1 & Harbor Rescue",
+      "category": "fire_station",
+      "wardId": "harborfront",
+      "foundedYear": 1906,
+      "staffCount": 28,
+      "annualBudget": 3400000,
+      "status": "Active",
+      "address": "18 Wharf St",
+      "mapX": 25.0,
+      "mapY": 16.0
+    },
+    {
+      "id": "millbrook-branch-library",
+      "name": "Millbrook Carnegie Library",
+      "category": "library",
+      "wardId": "millbrook",
+      "foundedYear": 1911,
+      "staffCount": 14,
+      "annualBudget": 980000,
+      "status": "Active",
+      "address": "72 Canal Walk",
+      "mapX": 15.0,
+      "mapY": 12.2
+    },
+    {
+      "id": "central-precinct",
+      "name": "Harborview Police Precinct 1",
+      "category": "police_precinct",
+      "wardId": "harborfront",
+      "foundedYear": 1934,
+      "staffCount": 54,
+      "annualBudget": 7600000,
+      "status": "Active",
+      "address": "4 Market Square",
+      "mapX": 21.2,
+      "mapY": 14.0
+    }
+  ],
+  "businesses": [
+    {
+      "id": "millbrook-textile-co",
+      "name": "Millbrook Textile Co.",
+      "wardId": "millbrook",
+      "sector": "industrial",
+      "status": "closed",
+      "openedYear": 1864,
+      "closedYear": 1952,
+      "formerUse": "Worsted wool spinning & loom sheds",
+      "employees": 410,
+      "owner": "Bramwell & Sons Trust",
+      "mapX": 13.6,
+      "mapY": 11.4
+    },
+    {
+      "id": "pier-4-marine-supply",
+      "name": "Pier 4 Marine Supply",
+      "wardId": "harborfront",
+      "sector": "maritime",
+      "status": "operating",
+      "openedYear": 1948,
+      "employees": 18,
+      "owner": "Capt. Hollis & Sons",
+      "mapX": 25.4,
+      "mapY": 14.4
+    },
+    {
+      "id": "west-end-coop",
+      "name": "West End Co-op & Grocer",
+      "wardId": "west-end",
+      "sector": "grocery",
+      "status": "operating",
+      "openedYear": 1979,
+      "employees": 36,
+      "owner": "Member Cooperative",
+      "mapX": 6.6,
+      "mapY": 18.2
+    },
+    {
+      "id": "salty-anchor-diner",
+      "name": "Salty Anchor Diner",
+      "wardId": "harborfront",
+      "sector": "dining",
+      "status": "operating",
+      "openedYear": 1978,
+      "formerUse": "Harbor bait shack",
+      "employees": 11,
+      "owner": "M. Kowalski",
+      "mapX": 22.8,
+      "mapY": 16.6
+    },
+    {
+      "id": "north-hills-hardware",
+      "name": "North Hills Hardware",
+      "wardId": "north-hills",
+      "sector": "retail",
+      "status": "operating",
+      "openedYear": 1986,
+      "employees": 9,
+      "owner": "D. Pellegrini",
+      "mapX": 15.8,
+      "mapY": 6.8
+    }
+  ],
+  "transitLines": [
+    {
+      "id": "route-1-harbor-loop",
+      "name": "Route 1 — Harbor Loop",
+      "color": "#0F4C81",
+      "nodeIds": ["west-end", "millbrook", "central-precinct", "harborfront"]
+    }
+  ],
+  "timeline": [
+    {
+      "id": "evt-1920-dredging",
+      "year": 1920,
+      "title": "Port Dredging Act (Ch. 114)",
+      "category": "civic",
+      "wardId": "harborfront",
+      "summary": "State harbor board clears 18-ft channel to Pier 2."
+    },
+    {
+      "id": "evt-1928-highschool",
+      "year": 1928,
+      "title": "Elm Ridge High Opens",
+      "category": "institution",
+      "wardId": "west-end",
+      "summary": "640 enrolled, first consolidated graduating class."
+    },
+    {
+      "id": "evt-1952-textile",
+      "year": 1952,
+      "title": "Millbrook Worsted Looms Close",
+      "category": "economic",
+      "wardId": "millbrook",
+      "summary": "Nos. 2 & 3 spinning sheds padlocked Oct. 14; 410 laid off."
+    },
+    {
+      "id": "evt-1971-bypass",
+      "year": 1971,
+      "title": "Route 1A Bypass Cut",
+      "category": "infrastructure",
+      "wardId": "north-hills",
+      "summary": "Freight rerouted north of the reservoir."
+    },
+    {
+      "id": "evt-1989-fire",
+      "year": 1989,
+      "title": "Cannery Row Fire — Nov. 11",
+      "category": "incident",
+      "wardId": "harborfront",
+      "summary": "Three salt-packing sheds lost in gale; fuel tanks held."
+    },
+    {
+      "id": "evt-2003-remediation",
+      "year": 2003,
+      "title": "Lower Canal Brownfield Docket",
+      "category": "civic",
+      "wardId": "millbrook",
+      "summary": "EPA silt cap signed off; Annex B cleared for light shop leases."
+    },
+    {
+      "id": "evt-2024-ferry",
+      "year": 2024,
+      "title": "Pier 2 Shore-Power Berth",
+      "category": "infrastructure",
+      "wardId": "harborfront",
+      "summary": "480V catamaran charger online; two lobster slips kept."
+    }
+  ],
+  "stubs": []
+}

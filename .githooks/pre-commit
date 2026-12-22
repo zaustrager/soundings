@@ -1,0 +1,7 @@
+#!/bin/sh
+# Auto-increment buildNumber in package.json when any non-package.json file is staged.
+CHANGED=$(git diff --cached --name-only | grep -v '^package\.json$' || true)
+if [ -n "$CHANGED" ]; then
+  node scripts/bump-build.mjs
+  git add package.json
+fi

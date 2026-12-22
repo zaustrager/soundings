@@ -1,0 +1,91 @@
+:root {
+  --bg-app: #EFEFEF;
+  --bg-surface: #FAFAFA;
+  --bg-subtle: #E6E6E6;
+  --border-hairline: #CFCFCF;
+  --ink-primary: #181818;
+  --ink-muted: #5C5C5C;
+  --accent: #0F4C81;
+  --accent-warn: #B45309;
+
+  --font-sans: 'Source Sans 3', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --accent-soft: rgba(15, 76, 129, 0.09);
+  --accent-warn-soft: rgba(180, 83, 9, 0.09);
+}
+
+:root[data-theme='municipal-blueprint'] {
+  --bg-app: #F4F7F9;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #E6EEF3;
+  --border-hairline: #C7D6E1;
+  --ink-primary: #13222E;
+  --ink-muted: #4D6475;
+  --accent: #1B5E8A;
+  --accent-warn: #B45309;
+  --accent-soft: rgba(27, 94, 138, 0.1);
+}
+
+:root[data-theme='county-survey'] {
+  --bg-app: #F3F4F0;
+  --bg-surface: #FCFDFB;
+  --bg-subtle: #E8EAE3;
+  --border-hairline: #CFD4C7;
+  --ink-primary: #19211B;
+  --ink-muted: #546157;
+  --accent: #2F6B4F;
+  --accent-warn: #B45309;
+  --accent-soft: rgba(47, 107, 79, 0.1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-app);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-app);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-hairline);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-muted);
+}
