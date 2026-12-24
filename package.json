@@ -1,7 +1,7 @@
 {
   "name": "soundings",
   "version": "0.1.0",
-  "buildNumber": 24,
+  "buildNumber": 25,
   "private": true,
   "description": "Offline-first Electron desktop app for grounded municipal worldbuilding.",
   "main": "dist-electron/electron/main.js",

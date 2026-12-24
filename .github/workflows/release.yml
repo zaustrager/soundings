@@ -47,12 +47,46 @@ jobs:
             release/*.zip
           if-no-files-found: warn
 
-      - name: Attach Executables to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+  release:
+    needs: build
+    if: success()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download All Build Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+          merge-multiple: true
+
+      - name: Resolve Release Tag & Name
+        id: meta
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          BUILD_NUM=$(node -p "require('./package.json').buildNumber || 1")
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="v${VERSION}-build.${BUILD_NUM}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "title=Soundings v${VERSION} (Build ${BUILD_NUM})" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            release/*.exe
-            release/*.dmg
-            release/*.AppImage
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.title }}
+          draft: false
+          prerelease: false
           generate_release_notes: true
+          files: |
+            dist-artifacts/*.exe
+            dist-artifacts/*.dmg
+            dist-artifacts/*.AppImage
+            dist-artifacts/*.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
