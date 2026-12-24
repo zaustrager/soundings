@@ -1,7 +1,7 @@
 {
   "name": "soundings",
   "version": "0.1.0",
-  "buildNumber": 14,
+  "buildNumber": 24,
   "private": true,
   "description": "Offline-first Electron desktop app for grounded municipal worldbuilding.",
   "main": "dist-electron/electron/main.js",
@@ -12,7 +12,45 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "bump-build": "node scripts/bump-build.mjs",
     "prepare": "node -e \"try{require('child_process').execSync('git rev-parse --is-inside-work-tree',{stdio:'ignore'});require('child_process').execSync('git config core.hooksPath .githooks',{stdio:'ignore'})}catch{}\"",
-    "start": "npm run build:electron && electron ."
+    "start": "npm run build && electron .",
+    "dist": "npm run build && npx electron-builder"
+  },
+  "build": {
+    "appId": "com.soundings.app",
+    "productName": "Soundings",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources",
+        "to": "."
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ]
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=18.0.0"
   },
   "dependencies": {
     "lucide-react": "^0.475.0",

@@ -25,6 +25,8 @@ import type {
   MapPoint,
   NavSection,
   SelectedEntity,
+  Site,
+  StubEntity,
   TimelineEvent,
   TransitLine,
   Ward,
@@ -82,17 +84,26 @@ export default function App() {
   const [unfiledOpen, setUnfiledOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [exportBanner, setExportBanner] = useState<string | null>(null);
+  const [mapFocus, setMapFocus] = useState<{ x: number; y: number; nonce: number } | null>(null);
 
   // Resizable right-hand dossier split pane width
   const [paneWidth, setPaneWidth] = useState(490);
   const resizingRef = useRef(false);
 
-  const loadCity = useCallback(async (slug: string) => {
+  const loadCity = useCallback(async (slug: string, persistChoice = true) => {
     const loaded = await window.soundings.loadCity(slug);
     setBundle(loaded);
     setActiveSlug(slug);
     setSelectedEntity(null);
     setActiveEraId(getCurrentEraId(loaded.almanac));
+    if (persistChoice) {
+      setSettings((prev) => {
+        if (prev.lastCitySlug === slug) return prev;
+        const next = { ...prev, lastCitySlug: slug };
+        window.soundings.saveSettings(next);
+        return next;
+      });
+    }
   }, []);
 
   const refreshCitiesAndLoad = useCallback(
@@ -104,11 +115,14 @@ export default function App() {
       setCities(list);
       setSettings(loadedSettings);
       const target =
-        preferredSlug && list.some((c) => c.slug === preferredSlug)
-          ? preferredSlug
-          : list.find((c) => c.slug === 'harborview-ma')?.slug || list[0]?.slug;
+        (preferredSlug && list.some((c) => c.slug === preferredSlug) && preferredSlug) ||
+        (loadedSettings.lastCitySlug &&
+          list.some((c) => c.slug === loadedSettings.lastCitySlug) &&
+          loadedSettings.lastCitySlug) ||
+        list.find((c) => c.slug === 'harborview-ma')?.slug ||
+        list[0]?.slug;
       if (target) {
-        await loadCity(target);
+        await loadCity(target, false);
       }
     },
     [loadCity]
@@ -271,6 +285,54 @@ export default function App() {
         ...bundle.almanac,
         businesses: (bundle.almanac.businesses || []).map((b) =>
           b.id === bizId ? { ...b, ...patch } : b
+        ),
+      });
+    },
+    [bundle, persistAlmanac]
+  );
+
+  const handleUpdateSite = useCallback(
+    (siteId: string, patch: Partial<Site>) => {
+      if (!bundle) return;
+      persistAlmanac({
+        ...bundle.almanac,
+        sites: (bundle.almanac.sites || []).map((s) =>
+          s.id === siteId ? { ...s, ...patch } : s
+        ),
+      });
+    },
+    [bundle, persistAlmanac]
+  );
+
+  const handleAddSite = useCallback(
+    async (site: Site) => {
+      if (!bundle) return;
+      const nextAlmanac = {
+        ...bundle.almanac,
+        sites: [...(bundle.almanac.sites || []), site],
+      };
+      await persistAlmanac(nextAlmanac);
+      const saved = await window.soundings.saveDossier(
+        activeSlug,
+        site.id,
+        'site',
+        `# ${site.name}\n\nLogged as ${site.category}${site.significance ? ` — ${site.significance}` : ''}.\n`
+      );
+      setBundle((prev) =>
+        prev ? { ...prev, dossiers: { ...prev.dossiers, [site.id]: saved } } : prev
+      );
+      setSelectedEntity({ id: site.id, type: 'site' });
+    },
+    [bundle, activeSlug, persistAlmanac]
+  );
+
+  const handleUpdateStub = useCallback(
+    (stubId: string, patch: Partial<StubEntity>) => {
+      if (!bundle) return;
+      persistAlmanac({
+        ...bundle.almanac,
+        stubs: (bundle.almanac.stubs || []).map((s) =>
+          s.id === stubId ? { ...s, ...patch } : s
         ),
       });
     },
@@ -460,6 +522,11 @@ export default function App() {
       setSelectedEntity(null);
       setActiveEraId(getCurrentEraId(created.almanac));
       setNav('overview');
+      setSettings((prev) => {
+        const next = { ...prev, lastCitySlug: created.almanac.city.slug };
+        window.soundings.saveSettings(next);
+        return next;
+      });
     },
     []
   );
@@ -498,23 +565,26 @@ export default function App() {
         await handleUpdateInstitution(entity.id, { archived: true });
       } else if (entity.type === 'business') {
         await handleUpdateBusiness(entity.id, { archived: true });
+      } else if (entity.type === 'site') {
+        await handleUpdateSite(entity.id, { archived: true });
       }
       setSelectedEntity(null);
     },
-    [bundle, handleUpdateWard, handleUpdateInstitution, handleUpdateBusiness]
+    [bundle, handleUpdateWard, handleUpdateInstitution, handleUpdateBusiness, handleUpdateSite]
   );
 
   const handleRestoreArchived = useCallback(
-    async (kind: 'ward' | 'institution' | 'business', id: string) => {
+    async (kind: 'ward' | 'institution' | 'business' | 'site', id: string) => {
       if (kind === 'ward') await handleUpdateWard(id, { archived: false });
       if (kind === 'institution') await handleUpdateInstitution(id, { archived: false });
       if (kind === 'business') await handleUpdateBusiness(id, { archived: false });
+      if (kind === 'site') await handleUpdateSite(id, { archived: false });
     },
-    [handleUpdateWard, handleUpdateInstitution, handleUpdateBusiness]
+    [handleUpdateWard, handleUpdateInstitution, handleUpdateBusiness, handleUpdateSite]
   );
 
   const handleDeleteArchivedPermanently = useCallback(
-    async (kind: 'ward' | 'institution' | 'business', id: string) => {
+    async (kind: 'ward' | 'institution' | 'business' | 'site', id: string) => {
       if (!bundle) return;
       const next: AlmanacData = {
         ...bundle.almanac,
@@ -527,6 +597,10 @@ export default function App() {
           kind === 'business'
             ? (bundle.almanac.businesses || []).filter((b) => b.id !== id)
             : bundle.almanac.businesses,
+        sites:
+          kind === 'site'
+            ? (bundle.almanac.sites || []).filter((s) => s.id !== id)
+            : bundle.almanac.sites,
       };
       await persistAlmanac(next);
       await window.soundings.deleteDossier(activeSlug, id);
@@ -569,11 +643,12 @@ export default function App() {
   );
 
   const handleReassignDanglingWard = useCallback(
-    async (kind: 'institution' | 'business', id: string, newWardId: string) => {
+    async (kind: 'institution' | 'business' | 'site', id: string, newWardId: string) => {
       if (kind === 'institution') await handleUpdateInstitution(id, { wardId: newWardId });
-      else await handleUpdateBusiness(id, { wardId: newWardId });
+      else if (kind === 'business') await handleUpdateBusiness(id, { wardId: newWardId });
+      else await handleUpdateSite(id, { wardId: newWardId });
     },
-    [handleUpdateInstitution, handleUpdateBusiness]
+    [handleUpdateInstitution, handleUpdateBusiness, handleUpdateSite]
   );
 
   const handleMergeEntity = useCallback(
@@ -583,6 +658,7 @@ export default function App() {
         bundle.almanac.wards.find((w) => w.id === source.id)?.name ||
         bundle.almanac.institutions.find((i) => i.id === source.id)?.name ||
         (bundle.almanac.businesses || []).find((b) => b.id === source.id)?.name ||
+        (bundle.almanac.sites || []).find((s) => s.id === source.id)?.name ||
         (bundle.almanac.stubs || []).find((s) => s.id === source.id)?.name ||
         source.id;
 
@@ -590,6 +666,7 @@ export default function App() {
         bundle.almanac.wards.find((w) => w.id === target.id)?.name ||
         bundle.almanac.institutions.find((i) => i.id === target.id)?.name ||
         (bundle.almanac.businesses || []).find((b) => b.id === target.id)?.name ||
+        (bundle.almanac.sites || []).find((s) => s.id === target.id)?.name ||
         target.id;
 
       // 1. Rewrite @mentions across all dossiers
@@ -635,6 +712,10 @@ export default function App() {
           source.type === 'business'
             ? (bundle.almanac.businesses || []).filter((b) => b.id !== source.id)
             : bundle.almanac.businesses,
+        sites:
+          source.type === 'site'
+            ? (bundle.almanac.sites || []).filter((s) => s.id !== source.id)
+            : bundle.almanac.sites,
         stubs:
           source.type === 'stub'
             ? (bundle.almanac.stubs || []).filter((s) => s.id !== source.id)
@@ -660,6 +741,10 @@ export default function App() {
   );
   const visibleBusinesses = useMemo(
     () => (bundle ? (bundle.almanac.businesses || []).filter((b) => !b.archived) : []),
+    [bundle]
+  );
+  const visibleSites = useMemo(
+    () => (bundle ? (bundle.almanac.sites || []).filter((s) => !s.archived) : []),
     [bundle]
   );
 
@@ -851,15 +936,19 @@ export default function App() {
               onSelectEra={setActiveEraId}
               onSelectEntity={setSelectedEntity}
               onAddWard={handleAddWard}
+              onOpenRealism={() => setNav('realism')}
             />
           )}
           {nav === 'institutions' && (
             <InstitutionsView
               institutions={visibleInstitutions}
               wards={visibleWards}
+              cityName={bundle.almanac.city.name}
+              cityRegion={bundle.almanac.city.stateOrRegion}
               selectedEntity={selectedEntity}
               onSelectEntity={setSelectedEntity}
               onAddInstitution={handleAddInstitution}
+              onOpenRealism={() => setNav('realism')}
             />
           )}
           {nav === 'businesses' && (
@@ -872,6 +961,7 @@ export default function App() {
               onSelectEra={setActiveEraId}
               onSelectEntity={setSelectedEntity}
               onAddBusiness={handleAddBusiness}
+              onOpenRealism={() => setNav('realism')}
             />
           )}
           {nav === 'timeline' && (
@@ -894,20 +984,27 @@ export default function App() {
                 wards: visibleWards,
                 institutions: visibleInstitutions,
                 businesses: visibleBusinesses,
+                sites: visibleSites,
               }}
               settings={settings}
               selectedEntity={selectedEntity}
+              focusCoords={mapFocus}
               onSelectEntity={setSelectedEntity}
               onUpdateWardCoords={(id, mapX, mapY) => handleUpdateWard(id, { mapX, mapY })}
               onUpdateWardPolygon={(id: string, polygon: MapPoint[], mapX: number, mapY: number) =>
                 handleUpdateWard(id, { polygon, mapX, mapY })
               }
               onAddWard={handleAddWard}
+              onAddBusiness={handleAddBusiness}
+              onAddSite={handleAddSite}
               onUpdateInstitutionCoords={(id, mapX, mapY) =>
                 handleUpdateInstitution(id, { mapX, mapY })
               }
               onUpdateBusinessCoords={(id, mapX, mapY) =>
                 handleUpdateBusiness(id, { mapX, mapY })
+              }
+              onUpdateSiteCoords={(id, mapX, mapY) =>
+                handleUpdateSite(id, { mapX, mapY })
               }
               onUpdateCityMapMeta={handleUpdateCity}
               onUpdateTransitLines={handleUpdateTransitLines}
@@ -948,11 +1045,17 @@ export default function App() {
                 onUpdateWard={handleUpdateWard}
                 onUpdateInstitution={handleUpdateInstitution}
                 onUpdateBusiness={handleUpdateBusiness}
+                onUpdateSite={handleUpdateSite}
+                onUpdateStub={handleUpdateStub}
                 onSaveDossierBody={handleSaveDossierBody}
                 onSelectEntity={setSelectedEntity}
                 onCreateStubFromGhost={handleCreateStubFromGhost}
                 onArchiveEntity={handleArchiveEntity}
                 onMergeEntity={handleMergeEntity}
+                onViewOnMap={(x, y) => {
+                  setNav('map');
+                  setMapFocus({ x, y, nonce: Date.now() });
+                }}
               />
             </section>
           </>

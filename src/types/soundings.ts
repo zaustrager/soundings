@@ -1,4 +1,25 @@
-export type EntityKind = 'ward' | 'institution' | 'business' | 'stub';
+export type EntityKind = 'ward' | 'institution' | 'business' | 'site' | 'stub';
+
+export type SiteCategory =
+  | 'residence'
+  | 'landmark'
+  | 'ruin'
+  | 'natural'
+  | 'civic_site'
+  | 'other';
+
+export interface Site {
+  id: string;
+  name: string;
+  wardId: string;
+  category: SiteCategory;
+  yearBuilt?: number;
+  significance?: string;
+  notes?: string;
+  mapX?: number;
+  mapY?: number;
+  archived?: boolean;
+}
 
 export type BusinessSector =
   | 'retail'
@@ -25,6 +46,7 @@ export interface Business {
   owner?: string;
   mapX?: number;
   mapY?: number;
+  notes?: string;
   archived?: boolean;
 }
 
@@ -97,6 +119,7 @@ export interface Ward {
   mapY?: number;
   polygon?: MapPoint[];
   snapshots?: Record<string, EraSnapshot>;
+  notes?: string;
   archived?: boolean;
 }
 
@@ -112,6 +135,7 @@ export interface Institution {
   address: string;
   mapX?: number;
   mapY?: number;
+  notes?: string;
   archived?: boolean;
 }
 
@@ -127,6 +151,7 @@ export interface StubEntity {
   name: string;
   createdAt: string;
   sourceMentions: string[];
+  notes?: string;
 }
 
 export interface TimelineEvent {
@@ -164,6 +189,7 @@ export interface AlmanacData {
   wards: Ward[];
   institutions: Institution[];
   businesses?: Business[];
+  sites?: Site[];
   timeline: TimelineEvent[];
   stubs: StubEntity[];
   eras?: EraDefinition[];
@@ -224,6 +250,7 @@ export type EditorDensity = 'compact' | 'comfortable';
 export interface AppSettings {
   theme: ThemeId;
   editorDensity: EditorDensity;
+  lastCitySlug?: string;
   nudges: {
     showUnfiledCounter: boolean;
     showTimelineGaps: boolean;

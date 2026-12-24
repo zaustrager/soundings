@@ -101,7 +101,11 @@ function parseDossierMarkdown(fileId: string, raw: string): DossierFile {
       if (key === 'id' && val) frontmatter.id = val;
       if (
         key === 'type' &&
-        (val === 'ward' || val === 'institution' || val === 'business' || val === 'stub')
+        (val === 'ward' ||
+          val === 'institution' ||
+          val === 'business' ||
+          val === 'site' ||
+          val === 'stub')
       ) {
         frontmatter.type = val;
       }
@@ -132,6 +136,7 @@ function migrateAlmanacIfNeeded(slug: string, almanac: AlmanacData): AlmanacData
   if (!Array.isArray(almanac.stubs)) almanac.stubs = [];
   if (!Array.isArray(almanac.transitLines)) almanac.transitLines = [];
   if (!Array.isArray(almanac.businesses)) almanac.businesses = [];
+  if (!Array.isArray(almanac.sites)) almanac.sites = [];
   if (!almanac.city.mapScaleUnit) almanac.city.mapScaleUnit = 'mi';
   if (typeof almanac.city.mapBackgroundOpacity !== 'number') {
     almanac.city.mapBackgroundOpacity = 0.35;
@@ -288,6 +293,7 @@ function loadSettings(): AppSettings {
     return {
       theme: parsed.theme || DEFAULT_SETTINGS.theme,
       editorDensity: parsed.editorDensity || DEFAULT_SETTINGS.editorDensity,
+      lastCitySlug: parsed.lastCitySlug,
       nudges: { ...DEFAULT_SETTINGS.nudges, ...(parsed.nudges || {}) },
       map: { ...DEFAULT_SETTINGS.map, ...(parsed.map || {}) },
     };
@@ -372,6 +378,7 @@ function registerIpcHandlers(): void {
       wards: [],
       institutions: [],
       businesses: [],
+      sites: [],
       timeline: [],
       stubs: [],
       transitLines: [],

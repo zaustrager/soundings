@@ -117,7 +117,11 @@ function parseDossierMarkdown(fileId, raw) {
             if (key === 'id' && val)
                 frontmatter.id = val;
             if (key === 'type' &&
-                (val === 'ward' || val === 'institution' || val === 'business' || val === 'stub')) {
+                (val === 'ward' ||
+                    val === 'institution' ||
+                    val === 'business' ||
+                    val === 'site' ||
+                    val === 'stub')) {
                 frontmatter.type = val;
             }
             if (key === 'updated' && val)
@@ -144,6 +148,8 @@ function migrateAlmanacIfNeeded(slug, almanac) {
         almanac.transitLines = [];
     if (!Array.isArray(almanac.businesses))
         almanac.businesses = [];
+    if (!Array.isArray(almanac.sites))
+        almanac.sites = [];
     if (!almanac.city.mapScaleUnit)
         almanac.city.mapScaleUnit = 'mi';
     if (typeof almanac.city.mapBackgroundOpacity !== 'number') {
@@ -295,6 +301,7 @@ function loadSettings() {
         return {
             theme: parsed.theme || DEFAULT_SETTINGS.theme,
             editorDensity: parsed.editorDensity || DEFAULT_SETTINGS.editorDensity,
+            lastCitySlug: parsed.lastCitySlug,
             nudges: { ...DEFAULT_SETTINGS.nudges, ...(parsed.nudges || {}) },
             map: { ...DEFAULT_SETTINGS.map, ...(parsed.map || {}) },
         };
@@ -370,6 +377,7 @@ function registerIpcHandlers() {
             wards: [],
             institutions: [],
             businesses: [],
+            sites: [],
             timeline: [],
             stubs: [],
             transitLines: [],

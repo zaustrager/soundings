@@ -1,5 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, ChevronDown, ChevronRight, Download, FileText, GitMerge, Plus, X } from 'lucide-react';
+import {
+  Archive,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Download,
+  FileText,
+  GitMerge,
+  MapPin,
+  MoreHorizontal,
+  Plus,
+  StickyNote,
+  X,
+} from 'lucide-react';
 import type {
   AlmanacData,
   Business,
@@ -11,12 +25,16 @@ import type {
   Institution,
   InstitutionCategory,
   SelectedEntity,
+  Site,
+  SiteCategory,
+  StubEntity,
   Ward,
 } from '../types/soundings';
 import {
   CATEGORY_LABELS,
   DOSSIER_SCRAPS,
   SECTOR_LABELS,
+  SITE_CATEGORY_LABELS,
   buildStandaloneDossierMarkdown,
   computeMarginalia,
   countWords,
@@ -38,11 +56,14 @@ interface DossierPaneProps {
   onUpdateWard: (wardId: string, patch: Partial<Ward>) => void;
   onUpdateInstitution: (instId: string, patch: Partial<Institution>) => void;
   onUpdateBusiness: (bizId: string, patch: Partial<Business>) => void;
+  onUpdateSite: (siteId: string, patch: Partial<Site>) => void;
+  onUpdateStub: (stubId: string, patch: Partial<StubEntity>) => void;
   onSaveDossierBody: (entityId: string, entityType: EntityKind, body: string) => void;
   onSelectEntity: (entity: SelectedEntity) => void;
   onCreateStubFromGhost: (token: string, normalizedId: string) => void;
   onArchiveEntity: (entity: SelectedEntity) => void;
   onMergeEntity: (source: SelectedEntity, target: SelectedEntity) => void;
+  onViewOnMap: (x: number, y: number) => void;
 }
 
 export const DossierPane: React.FC<DossierPaneProps> = ({
@@ -57,42 +78,41 @@ export const DossierPane: React.FC<DossierPaneProps> = ({
   onUpdateWard,
   onUpdateInstitution,
   onUpdateBusiness,
+  onUpdateSite,
+  onUpdateStub,
   onSaveDossierBody,
   onSelectEntity,
   onCreateStubFromGhost,
   onArchiveEntity,
   onMergeEntity,
+  onViewOnMap,
 }) => {
   const [mode, setMode] = useState<'preview' | 'edit'>('preview');
   const [draftBody, setDraftBody] = useState(dossier?.body ?? '');
   const [scrapOpen, setScrapOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [overflowOpen, setOverflowOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
   const [mergeTargetKey, setMergeTargetKey] = useState('');
   const [keepRawTokens, setKeepRawTokens] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const [briefCopied, setBriefCopied] = useState(false);
   const [marginaliaOpen, setMarginaliaOpen] = useState(true);
   const [dirty, setDirty] = useState(false);
+
+  // Inline empty-field revealers
+  const [showOwnerInput, setShowOwnerInput] = useState(false);
+  const [showFormerUseInput, setShowFormerUseInput] = useState(false);
+  const [showAddressInput, setShowAddressInput] = useState(false);
+  const [showSigInput, setShowSigInput] = useState(false);
+
+  // General Notes scratchpad
+  const [notesDraft, setNotesDraft] = useState('');
+  const [notesSavedPulse, setNotesSavedPulse] = useState(false);
+  const notesDirtyRef = useRef(false);
+
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-
-  useEffect(() => {
-    setDraftBody(dossier?.body ?? '');
-    setDirty(false);
-    setScrapOpen(false);
-    setExportOpen(false);
-    setMergeOpen(false);
-    setExportNotice(null);
-  }, [selected.id, selected.type, dossier?.body]);
-
-  // Debounced auto-save when editing
-  useEffect(() => {
-    if (!dirty) return;
-    const timer = setTimeout(() => {
-      onSaveDossierBody(selected.id, selected.type, draftBody);
-      setDirty(false);
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [dirty, draftBody, selected.id, selected.type, onSaveDossierBody]);
+  const notesRef = useRef<HTMLTextAreaElement>(null);
 
   const ward = useMemo(
     () => (selected.type === 'ward' ? almanac.wards.find((w) => w.id === selected.id) : undefined),
@@ -115,6 +135,14 @@ export const DossierPane: React.FC<DossierPaneProps> = ({
     [almanac.businesses, selected]
   );
 
+  const site = useMemo(
+    () =>
+      selected.type === 'site'
+        ? (almanac.sites || []).find((s) => s.id === selected.id)
+        : undefined,
+    [almanac.sites, selected]
+  );
+
   const stub = useMemo(
     () =>
       selected.type === 'stub'
@@ -123,7 +151,73 @@ export const DossierPane: React.FC<DossierPaneProps> = ({
     [almanac.stubs, selected]
   );
 
-  const title = ward?.name || institution?.name || business?.name || stub?.name || selected.id;
+  const currentNotes =
+    ward?.notes ?? institution?.notes ?? business?.notes ?? site?.notes ?? stub?.notes ?? '';
+
+  useEffect(() => {
+    setDraftBody(dossier?.body ?? '');
+    setDirty(false);
+    setScrapOpen(false);
+    setExportOpen(false);
+    setOverflowOpen(false);
+    setMergeOpen(false);
+    setExportNotice(null);
+    setBriefCopied(false);
+    setShowOwnerInput(Boolean(business?.owner));
+    setShowFormerUseInput(Boolean(business?.formerUse));
+    setShowAddressInput(Boolean(institution?.address));
+    setShowSigInput(Boolean(site?.significance));
+    setNotesDraft(currentNotes);
+    notesDirtyRef.current = false;
+  }, [selected.id, selected.type, dossier?.body]);
+
+  // Debounced auto-save for Markdown dossier
+  useEffect(() => {
+    if (!dirty) return;
+    const timer = setTimeout(() => {
+      onSaveDossierBody(selected.id, selected.type, draftBody);
+      setDirty(false);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [dirty, draftBody, selected.id, selected.type, onSaveDossierBody]);
+
+  // Debounced auto-save for General Notes scratchpad
+  useEffect(() => {
+    if (!notesDirtyRef.current) return;
+    const timer = setTimeout(() => {
+      if (selected.type === 'ward' && ward) {
+        onUpdateWard(ward.id, { notes: notesDraft });
+      } else if (selected.type === 'institution' && institution) {
+        onUpdateInstitution(institution.id, { notes: notesDraft });
+      } else if (selected.type === 'business' && business) {
+        onUpdateBusiness(business.id, { notes: notesDraft });
+      } else if (selected.type === 'site' && site) {
+        onUpdateSite(site.id, { notes: notesDraft });
+      } else if (selected.type === 'stub' && stub) {
+        onUpdateStub(stub.id, { notes: notesDraft });
+      }
+      notesDirtyRef.current = false;
+      setNotesSavedPulse(true);
+      setTimeout(() => setNotesSavedPulse(false), 1800);
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [
+    notesDraft,
+    selected.type,
+    ward,
+    institution,
+    business,
+    site,
+    stub,
+    onUpdateWard,
+    onUpdateInstitution,
+    onUpdateBusiness,
+    onUpdateSite,
+    onUpdateStub,
+  ]);
+
+  const title =
+    ward?.name || institution?.name || business?.name || site?.name || stub?.name || selected.id;
   const wordCount = useMemo(() => countWords(draftBody), [draftBody]);
   const currentEraId = getCurrentEraId(almanac);
   const isHistoricalEra = activeEraId !== currentEraId;
@@ -132,18 +226,39 @@ export const DossierPane: React.FC<DossierPaneProps> = ({
     [selected.id, selected.type, almanac]
   );
 
+  const mapCoords = useMemo(() => {
+    if (ward && typeof ward.mapX === 'number' && typeof ward.mapY === 'number') {
+      return { x: ward.mapX, y: ward.mapY };
+    }
+    if (institution && typeof institution.mapX === 'number' && typeof institution.mapY === 'number') {
+      return { x: institution.mapX, y: institution.mapY };
+    }
+    if (business && typeof business.mapX === 'number' && typeof business.mapY === 'number') {
+      return { x: business.mapX, y: business.mapY };
+    }
+    if (site && typeof site.mapX === 'number' && typeof site.mapY === 'number') {
+      return { x: site.mapX, y: site.mapY };
+    }
+    return null;
+  }, [ward, institution, business, site]);
+
   const mergeTargets = useMemo(() => {
     const list: { id: string; type: EntityKind; name: string }[] = [
-      ...almanac.wards.filter((w) => !w.archived).map((w) => ({ id: w.id, type: 'ward' as const, name: w.name })),
+      ...almanac.wards
+        .filter((w) => !w.archived)
+        .map((w) => ({ id: w.id, type: 'ward' as const, name: w.name })),
       ...almanac.institutions
         .filter((i) => !i.archived)
         .map((i) => ({ id: i.id, type: 'institution' as const, name: i.name })),
       ...(almanac.businesses || [])
         .filter((b) => !b.archived)
         .map((b) => ({ id: b.id, type: 'business' as const, name: b.name })),
+      ...(almanac.sites || [])
+        .filter((s) => !s.archived)
+        .map((s) => ({ id: s.id, type: 'site' as const, name: s.name })),
     ];
     return list.filter((t) => !(t.id === selected.id && t.type === selected.type));
-  }, [almanac.wards, almanac.institutions, almanac.businesses, selected]);
+  }, [almanac.wards, almanac.institutions, almanac.businesses, almanac.sites, selected]);
 
   const handleConfirmMerge = () => {
     if (!mergeTargetKey) return;
@@ -152,7 +267,9 @@ export const DossierPane: React.FC<DossierPaneProps> = ({
     if (!tId) return;
     onMergeEntity(selected, { id: tId, type: tType as EntityKind });
     setMergeOpen(false);
+    setOverflowOpen(false);
   };
+
   const handleExportDossier = async () => {
     const md = buildStandaloneDossierMarkdown(
       selected.id,
@@ -167,6 +284,28 @@ export const DossierPane: React.FC<DossierPaneProps> = ({
       setExportNotice(`Exported to ${savedPath}`);
       setTimeout(() => setExportNotice(null), 3500);
     }
+  };
+
+  const handleCopyWireBrief = async () => {
+    const lines: string[] = [`${title} (${almanac.city.name}${almanac.city.stateOrRegion ? `, ${almanac.city.stateOrRegion}` : ''})`];
+    if (ward) {
+      lines.push(`Neighborhood · ${ward.zoning} · Pop. ${ward.population.toLocaleString()} · Median Rent $${ward.medianRent.toLocaleString()} · Est. ${ward.foundedYear}`);
+    } else if (institution) {
+      const wName = almanac.wards.find((w) => w.id === institution.wardId)?.name || institution.wardId;
+      lines.push(`${CATEGORY_LABELS[institution.category]} · ${wName} · ${institution.status} · ${institution.staffCount} staff · Est. ${institution.foundedYear}`);
+    } else if (business) {
+      const wName = almanac.wards.find((w) => w.id === business.wardId)?.name || business.wardId;
+      lines.push(`${SECTOR_LABELS[business.sector]} · ${wName} · ${business.status}${business.employees != null ? ` · ${business.employees} employees` : ''}${business.openedYear ? ` · Est. ${business.openedYear}` : ''}`);
+    } else if (site) {
+      const wName = almanac.wards.find((w) => w.id === site.wardId)?.name || site.wardId;
+      lines.push(`${SITE_CATEGORY_LABELS[site.category]} · ${wName}${site.yearBuilt ? ` · Built ${site.yearBuilt}` : ''}${site.significance ? ` · ${site.significance}` : ''}`);
+    }
+    if (notesDraft.trim()) {
+      lines.push('', notesDraft.trim());
+    }
+    await navigator.clipboard.writeText(lines.join('\n'));
+    setBriefCopied(true);
+    setTimeout(() => setBriefCopied(false), 2000);
   };
 
   const handleInsertScrap = (template: string) => {
@@ -190,7 +329,6 @@ export const DossierPane: React.FC<DossierPaneProps> = ({
   };
 
   const renderInlineTokensAndMentions = (text: string, keyPrefix: string): React.ReactNode[] => {
-    // Match {{token}}, @mention, **bold**, *italic*, `code`
     const pattern =
       /(\{\{[^{}]+\}\}|(^|[\s([{"'—–-])@[A-Za-z0-9][A-Za-z0-9_-]{1,63}|\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
     const nodes: React.ReactNode[] = [];
@@ -369,70 +507,28 @@ export const DossierPane: React.FC<DossierPaneProps> = ({
     return elements;
   };
 
+  const typeDisplay = selected.type === 'ward' ? 'NEIGHBORHOOD' : selected.type.toUpperCase();
+
   return (
     <div className="dossier-pane">
+      {/* Stacked Title Header + Overflow Menu */}
       <div className="dossier-top-bar">
-        <div className="dossier-title-group">
-          <span className="entity-type-tag mono">
-            {selected.type === 'ward' ? 'neighborhood' : selected.type}
-          </span>
+        <div className="dossier-title-stack">
           <h2 className="dossier-entity-title">{title}</h2>
-          <span className="dossier-entity-id mono">{selected.id}</span>
+          <div className="dossier-subtitle-meta mono">
+            <span className="entity-type-tag">{typeDisplay}</span>
+            <span className="dossier-entity-id">{selected.id}</span>
+          </div>
         </div>
+
         <div className="dossier-top-actions">
           <div className="scrap-dropdown-wrap">
             <button
               type="button"
               className="btn-ghost btn-xs"
               onClick={() => {
-                setMergeOpen((v) => !v);
-                setExportOpen(false);
-              }}
-              title="Merge this record into another entity"
-            >
-              <GitMerge size={12} /> Merge into…
-            </button>
-            {mergeOpen && (
-              <div className="export-popover merge-popover">
-                <span className="settings-section-label">Merge target</span>
-                <select
-                  value={mergeTargetKey}
-                  onChange={(e) => setMergeTargetKey(e.target.value)}
-                >
-                  <option value="">Select target…</option>
-                  {mergeTargets.map((t) => (
-                    <option key={`${t.type}:${t.id}`} value={`${t.type}:${t.id}`}>
-                      {t.name} ({t.type === 'ward' ? 'neighborhood' : t.type})
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="btn-primary btn-xs"
-                  disabled={!mergeTargetKey}
-                  onClick={handleConfirmMerge}
-                >
-                  Confirm Merge
-                </button>
-              </div>
-            )}
-          </div>
-          {selected.type !== 'stub' && (
-            <button
-              type="button"
-              className="btn-ghost btn-xs"
-              onClick={() => onArchiveEntity(selected)}
-              title="Archive record"
-            >
-              <Archive size={12} />
-            </button>
-          )}
-          <div className="scrap-dropdown-wrap">
-            <button
-              type="button"
-              className="btn-ghost btn-xs"
-              onClick={() => {
                 setExportOpen((v) => !v);
+                setOverflowOpen(false);
                 setMergeOpen(false);
               }}
               title="Export standalone Markdown"
@@ -455,75 +551,186 @@ export const DossierPane: React.FC<DossierPaneProps> = ({
               </div>
             )}
           </div>
+
+          <div className="scrap-dropdown-wrap">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                setOverflowOpen((v) => !v);
+                setExportOpen(false);
+                setMergeOpen(false);
+              }}
+              title="More actions"
+              aria-label="More actions"
+            >
+              <MoreHorizontal size={16} />
+            </button>
+            {overflowOpen && (
+              <div className="scrap-menu">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMergeOpen(true);
+                    setOverflowOpen(false);
+                  }}
+                >
+                  <GitMerge size={13} /> Merge into…
+                </button>
+                {selected.type !== 'stub' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOverflowOpen(false);
+                      onArchiveEntity(selected);
+                    }}
+                  >
+                    <Archive size={13} /> Archive record
+                  </button>
+                )}
+              </div>
+            )}
+            {mergeOpen && (
+              <div className="export-popover merge-popover">
+                <span className="settings-section-label">Merge into target</span>
+                <select
+                  value={mergeTargetKey}
+                  onChange={(e) => setMergeTargetKey(e.target.value)}
+                >
+                  <option value="">Select target…</option>
+                  {mergeTargets.map((t) => (
+                    <option key={`${t.type}:${t.id}`} value={`${t.type}:${t.id}`}>
+                      {t.name} ({t.type === 'ward' ? 'neighborhood' : t.type})
+                    </option>
+                  ))}
+                </select>
+                <div className="merge-actions-row">
+                  <button
+                    type="button"
+                    className="btn-ghost btn-xs"
+                    onClick={() => setMergeOpen(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary btn-xs"
+                    disabled={!mergeTargetKey}
+                    onClick={handleConfirmMerge}
+                  >
+                    Confirm Merge
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
           <button type="button" className="icon-btn" onClick={onClose} title="Close dossier pane">
             <X size={16} />
           </button>
         </div>
       </div>
+
+      {/* Mini Quick-Actions Strip */}
+      <div className="quick-actions-strip">
+        <button
+          type="button"
+          className="quick-action-btn"
+          onClick={() => notesRef.current?.focus()}
+        >
+          <StickyNote size={12} /> + Add Note
+        </button>
+        <button
+          type="button"
+          className="quick-action-btn"
+          disabled={!mapCoords}
+          title={mapCoords ? 'Jump to pin on Map' : 'Not placed on Map yet'}
+          onClick={() => mapCoords && onViewOnMap(mapCoords.x, mapCoords.y)}
+        >
+          <MapPin size={12} /> View on Map
+        </button>
+        <button
+          type="button"
+          className="quick-action-btn"
+          onClick={handleCopyWireBrief}
+        >
+          {briefCopied ? <Check size={12} /> : <Copy size={12} />}
+          {briefCopied ? 'Copied Brief' : 'Copy Wire Brief'}
+        </button>
+      </div>
+
       {exportNotice && <div className="export-toast mono">{exportNotice}</div>}
 
-      {/* Live Almanac <-> Dossier Structured Stats Header */}
+      {/* Inline-Editable Fact Strip (replaces heavy form wall) */}
       {ward && (
-        <div className="stats-header">
-          <label className="stat-field">
-            <span>Population</span>
+        <div className="fact-strip">
+          <div className="fact-item">
+            <span className="fact-label">Pop.</span>
             <input
               type="number"
-              className="mono"
+              className="fact-input mono"
               value={ward.population}
               onChange={(e) =>
                 onUpdateWard(ward.id, { population: Number(e.target.value) || 0 })
               }
             />
-          </label>
-          <label className="stat-field">
-            <span>Median Rent ($)</span>
+          </div>
+          <div className="fact-item">
+            <span className="fact-label">Rent</span>
+            <div className="fact-prefix-wrap">
+              <span className="mono">$</span>
+              <input
+                type="number"
+                className="fact-input mono"
+                value={ward.medianRent}
+                onChange={(e) =>
+                  onUpdateWard(ward.id, { medianRent: Number(e.target.value) || 0 })
+                }
+              />
+            </div>
+          </div>
+          <div className="fact-item">
+            <span className="fact-label">Est.</span>
             <input
               type="number"
-              className="mono"
-              value={ward.medianRent}
-              onChange={(e) =>
-                onUpdateWard(ward.id, { medianRent: Number(e.target.value) || 0 })
-              }
-            />
-          </label>
-          <label className="stat-field">
-            <span>Founded</span>
-            <input
-              type="number"
-              className="mono"
+              className="fact-input mono"
               value={ward.foundedYear}
               onChange={(e) =>
                 onUpdateWard(ward.id, { foundedYear: Number(e.target.value) || 0 })
               }
             />
-          </label>
-          <label className="stat-field">
-            <span>Area (sq mi)</span>
-            <input
-              type="number"
-              step="0.1"
-              className="mono"
-              value={ward.areaSqMi}
-              onChange={(e) =>
-                onUpdateWard(ward.id, { areaSqMi: Number(e.target.value) || 0 })
-              }
-            />
-          </label>
-          <label className="stat-field stat-field-wide">
-            <span>Zoning</span>
+          </div>
+          <div className="fact-item">
+            <span className="fact-label">Area</span>
+            <div className="fact-prefix-wrap">
+              <input
+                type="number"
+                step="0.1"
+                className="fact-input mono"
+                style={{ width: 48 }}
+                value={ward.areaSqMi}
+                onChange={(e) =>
+                  onUpdateWard(ward.id, { areaSqMi: Number(e.target.value) || 0 })
+                }
+              />
+              <span className="mono">sq mi</span>
+            </div>
+          </div>
+          <div className="fact-item fact-item-wide">
+            <span className="fact-label">Zoning</span>
             <input
               type="text"
+              className="fact-input"
               value={ward.zoning}
               onChange={(e) => onUpdateWard(ward.id, { zoning: e.target.value })}
             />
-          </label>
+          </div>
           {isHistoricalEra && (
-            <label className="stat-field">
-              <span>{activeEraId} Snapshot Pop.</span>
+            <div className="fact-item">
+              <span className="fact-label">{activeEraId} Pop.</span>
               <input
                 type="number"
-                className="mono"
+                className="fact-input mono"
                 value={ward.snapshots?.[activeEraId]?.population ?? ''}
                 placeholder={String(ward.population)}
                 onChange={(e) => {
@@ -539,16 +746,17 @@ export const DossierPane: React.FC<DossierPaneProps> = ({
                   });
                 }}
               />
-            </label>
+            </div>
           )}
         </div>
       )}
 
       {institution && (
-        <div className="stats-header">
-          <label className="stat-field">
-            <span>Category</span>
+        <div className="fact-strip">
+          <div className="fact-item">
+            <span className="fact-label">Category</span>
             <select
+              className="fact-input"
               value={institution.category}
               onChange={(e) =>
                 onUpdateInstitution(institution.id, {
@@ -562,26 +770,30 @@ export const DossierPane: React.FC<DossierPaneProps> = ({
                 </option>
               ))}
             </select>
-          </label>
-          <label className="stat-field">
-            <span>Neighborhood</span>
+          </div>
+          <div className="fact-item">
+            <span className="fact-label">Neighborhood</span>
             <select
+              className="fact-input"
               value={institution.wardId}
               onChange={(e) =>
                 onUpdateInstitution(institution.id, { wardId: e.target.value })
               }
             >
               <option value="">Unassigned</option>
-              {almanac.wards.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
+              {almanac.wards
+                .filter((w) => !w.archived)
+                .map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
             </select>
-          </label>
-          <label className="stat-field">
-            <span>Status</span>
+          </div>
+          <div className="fact-item">
+            <span className="fact-label">Status</span>
             <select
+              className="fact-input"
               value={institution.status}
               onChange={(e) =>
                 onUpdateInstitution(institution.id, {
@@ -589,16 +801,17 @@ export const DossierPane: React.FC<DossierPaneProps> = ({
                 })
               }
             >
-              <option value="Active">Active</option>
-              <option value="Defunct">Defunct</option>
-              <option value="Planned">Planned</option>
+              <option value="Active">● Active</option>
+              <option value="Defunct">○ Defunct</option>
+              <option value="Planned">○ Planned</option>
             </select>
-          </label>
-          <label className="stat-field">
-            <span>Staff</span>
+          </div>
+          <div className="fact-item">
+            <span className="fact-label">Staff</span>
             <input
               type="number"
-              className="mono"
+              className="fact-input mono"
+              style={{ width: 64 }}
               value={institution.staffCount}
               onChange={(e) =>
                 onUpdateInstitution(institution.id, {
@@ -606,25 +819,30 @@ export const DossierPane: React.FC<DossierPaneProps> = ({
                 })
               }
             />
-          </label>
-          <label className="stat-field">
-            <span>Budget ($)</span>
+          </div>
+          <div className="fact-item">
+            <span className="fact-label">Budget</span>
+            <div className="fact-prefix-wrap">
+              <span className="mono">$</span>
+              <input
+                type="number"
+                className="fact-input mono"
+                style={{ width: 88 }}
+                value={institution.annualBudget}
+                onChange={(e) =>
+                  onUpdateInstitution(institution.id, {
+                    annualBudget: Number(e.target.value) || 0,
+                  })
+                }
+              />
+            </div>
+          </div>
+          <div className="fact-item">
+            <span className="fact-label">Est.</span>
             <input
               type="number"
-              className="mono"
-              value={institution.annualBudget}
-              onChange={(e) =>
-                onUpdateInstitution(institution.id, {
-                  annualBudget: Number(e.target.value) || 0,
-                })
-              }
-            />
-          </label>
-          <label className="stat-field">
-            <span>Founded</span>
-            <input
-              type="number"
-              className="mono"
+              className="fact-input mono"
+              style={{ width: 64 }}
               value={institution.foundedYear}
               onChange={(e) =>
                 onUpdateInstitution(institution.id, {
@@ -632,15 +850,38 @@ export const DossierPane: React.FC<DossierPaneProps> = ({
                 })
               }
             />
-          </label>
+          </div>
+          {showAddressInput || institution.address ? (
+            <div className="fact-item fact-item-wide">
+              <span className="fact-label">Address</span>
+              <input
+                type="text"
+                className="fact-input"
+                value={institution.address}
+                placeholder="Street address..."
+                onChange={(e) =>
+                  onUpdateInstitution(institution.id, { address: e.target.value })
+                }
+              />
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="fact-add-link"
+              onClick={() => setShowAddressInput(true)}
+            >
+              + Add address
+            </button>
+          )}
         </div>
       )}
 
       {business && (
-        <div className="stats-header">
-          <label className="stat-field">
-            <span>Sector</span>
+        <div className="fact-strip">
+          <div className="fact-item">
+            <span className="fact-label">Sector</span>
             <select
+              className="fact-input"
               value={business.sector}
               onChange={(e) =>
                 onUpdateBusiness(business.id, {
@@ -654,26 +895,30 @@ export const DossierPane: React.FC<DossierPaneProps> = ({
                 </option>
               ))}
             </select>
-          </label>
-          <label className="stat-field">
-            <span>Neighborhood</span>
+          </div>
+          <div className="fact-item">
+            <span className="fact-label">Neighborhood</span>
             <select
+              className="fact-input"
               value={business.wardId}
               onChange={(e) =>
                 onUpdateBusiness(business.id, { wardId: e.target.value })
               }
             >
               <option value="">Unassigned</option>
-              {almanac.wards.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
+              {almanac.wards
+                .filter((w) => !w.archived)
+                .map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
             </select>
-          </label>
-          <label className="stat-field">
-            <span>Status</span>
+          </div>
+          <div className="fact-item">
+            <span className="fact-label">Status</span>
             <select
+              className="fact-input"
               value={business.status}
               onChange={(e) =>
                 onUpdateBusiness(business.id, {
@@ -681,17 +926,18 @@ export const DossierPane: React.FC<DossierPaneProps> = ({
                 })
               }
             >
-              <option value="operating">Operating</option>
-              <option value="closed">Closed</option>
-              <option value="vacant">Vacant</option>
-              <option value="relocated">Relocated</option>
+              <option value="operating">● Operating</option>
+              <option value="closed">○ Closed</option>
+              <option value="vacant">○ Vacant</option>
+              <option value="relocated">○ Relocated</option>
             </select>
-          </label>
-          <label className="stat-field">
-            <span>Employees</span>
+          </div>
+          <div className="fact-item">
+            <span className="fact-label">Employees</span>
             <input
               type="number"
-              className="mono"
+              className="fact-input mono"
+              style={{ width: 64 }}
               value={business.employees ?? 0}
               onChange={(e) =>
                 onUpdateBusiness(business.id, {
@@ -699,57 +945,181 @@ export const DossierPane: React.FC<DossierPaneProps> = ({
                 })
               }
             />
-          </label>
-          <label className="stat-field">
-            <span>Opened</span>
+          </div>
+          <div className="fact-item">
+            <span className="fact-label">Est.</span>
             <input
               type="number"
-              className="mono"
+              className="fact-input mono"
+              style={{ width: 64 }}
               value={business.openedYear ?? ''}
+              placeholder="Year"
               onChange={(e) =>
                 onUpdateBusiness(business.id, {
                   openedYear: e.target.value ? Number(e.target.value) : undefined,
                 })
               }
             />
-          </label>
-          <label className="stat-field">
-            <span>Closed</span>
-            <input
-              type="number"
-              className="mono"
-              value={business.closedYear ?? ''}
-              onChange={(e) =>
-                onUpdateBusiness(business.id, {
-                  closedYear: e.target.value ? Number(e.target.value) : undefined,
-                })
-              }
-            />
-          </label>
-          <label className="stat-field stat-field-wide">
-            <span>Owner</span>
-            <input
-              type="text"
-              value={business.owner ?? ''}
-              onChange={(e) =>
-                onUpdateBusiness(business.id, { owner: e.target.value })
-              }
-            />
-          </label>
-          <label className="stat-field">
-            <span>Former Use</span>
-            <input
-              type="text"
-              value={business.formerUse ?? ''}
-              onChange={(e) =>
-                onUpdateBusiness(business.id, { formerUse: e.target.value })
-              }
-            />
-          </label>
+          </div>
+          {(business.status === 'closed' || business.closedYear != null) && (
+            <div className="fact-item">
+              <span className="fact-label">Closed</span>
+              <input
+                type="number"
+                className="fact-input mono"
+                style={{ width: 64 }}
+                value={business.closedYear ?? ''}
+                placeholder="Year"
+                onChange={(e) =>
+                  onUpdateBusiness(business.id, {
+                    closedYear: e.target.value ? Number(e.target.value) : undefined,
+                  })
+                }
+              />
+            </div>
+          )}
+          {showOwnerInput || business.owner ? (
+            <div className="fact-item">
+              <span className="fact-label">Owner</span>
+              <input
+                type="text"
+                className="fact-input"
+                value={business.owner ?? ''}
+                placeholder="Owner name..."
+                onChange={(e) =>
+                  onUpdateBusiness(business.id, { owner: e.target.value })
+                }
+              />
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="fact-add-link"
+              onClick={() => setShowOwnerInput(true)}
+            >
+              + Add owner
+            </button>
+          )}
+          {showFormerUseInput || business.formerUse ? (
+            <div className="fact-item">
+              <span className="fact-label">Former Use</span>
+              <input
+                type="text"
+                className="fact-input"
+                value={business.formerUse ?? ''}
+                placeholder="Former building use..."
+                onChange={(e) =>
+                  onUpdateBusiness(business.id, { formerUse: e.target.value })
+                }
+              />
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="fact-add-link"
+              onClick={() => setShowFormerUseInput(true)}
+            >
+              + Add former use
+            </button>
+          )}
         </div>
       )}
 
-      {/* Editor / Preview Toolbar */}
+      {site && (
+        <div className="fact-strip">
+          <div className="fact-item">
+            <span className="fact-label">Category</span>
+            <select
+              className="fact-input"
+              value={site.category}
+              onChange={(e) =>
+                onUpdateSite(site.id, { category: e.target.value as SiteCategory })
+              }
+            >
+              {Object.entries(SITE_CATEGORY_LABELS).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="fact-item">
+            <span className="fact-label">Neighborhood</span>
+            <select
+              className="fact-input"
+              value={site.wardId}
+              onChange={(e) => onUpdateSite(site.id, { wardId: e.target.value })}
+            >
+              <option value="">Unassigned</option>
+              {almanac.wards
+                .filter((w) => !w.archived)
+                .map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
+            </select>
+          </div>
+          <div className="fact-item">
+            <span className="fact-label">Built</span>
+            <input
+              type="number"
+              className="fact-input mono"
+              style={{ width: 64 }}
+              value={site.yearBuilt ?? ''}
+              placeholder="Year"
+              onChange={(e) =>
+                onUpdateSite(site.id, {
+                  yearBuilt: e.target.value ? Number(e.target.value) : undefined,
+                })
+              }
+            />
+          </div>
+          {showSigInput || site.significance ? (
+            <div className="fact-item fact-item-wide">
+              <span className="fact-label">Significance</span>
+              <input
+                type="text"
+                className="fact-input"
+                value={site.significance ?? ''}
+                placeholder="Why it matters..."
+                onChange={(e) =>
+                  onUpdateSite(site.id, { significance: e.target.value })
+                }
+              />
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="fact-add-link"
+              onClick={() => setShowSigInput(true)}
+            >
+              + Add significance
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Always-Editable General Notes Scratchpad */}
+      <div className="general-notes-box">
+        <div className="general-notes-head">
+          <span className="mono">GENERAL NOTES</span>
+          {notesSavedPulse && <span className="notes-saved-pulse mono">Saved</span>}
+        </div>
+        <textarea
+          ref={notesRef}
+          className="general-notes-input"
+          value={notesDraft}
+          rows={2}
+          placeholder="Click to jot quick desk notes, rumors, or reminders..."
+          onChange={(e) => {
+            setNotesDraft(e.target.value);
+            notesDirtyRef.current = true;
+          }}
+        />
+      </div>
+
+      {/* Formatted Dossier Toolbar */}
       <div className="dossier-toolbar">
         <div className="segmented-tabs">
           <button

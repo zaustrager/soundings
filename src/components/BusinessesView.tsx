@@ -32,6 +32,7 @@ interface BusinessesViewProps {
   onSelectEra: (eraId: string) => void;
   onSelectEntity: (entity: SelectedEntity) => void;
   onAddBusiness: (biz: Business) => void;
+  onOpenRealism?: () => void;
 }
 
 type StatusFilter = 'all' | 'operating' | 'closed_vacant';
@@ -46,6 +47,7 @@ export const BusinessesView: React.FC<BusinessesViewProps> = ({
   onSelectEra,
   onSelectEntity,
   onAddBusiness,
+  onOpenRealism,
 }) => {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [sectorFilter, setSectorFilter] = useState<BusinessSector | 'all'>('all');
@@ -403,7 +405,8 @@ export const BusinessesView: React.FC<BusinessesViewProps> = ({
             <tfoot>
               <tr className="table-summary-footer">
                 <td colSpan={4} className="mono">
-                  TOTAL ({filteredAndSorted.length} RECORDS)
+                  TOTAL ({filteredAndSorted.length}{' '}
+                  {filteredAndSorted.length === 1 ? 'RECORD' : 'RECORDS'})
                 </td>
                 <td className="num mono">{totals.emp.toLocaleString()}</td>
                 <td className="num mono">{totals.oldest ? `Est. ${totals.oldest}` : '—'}</td>
@@ -412,6 +415,22 @@ export const BusinessesView: React.FC<BusinessesViewProps> = ({
           </table>
         )}
       </div>
+
+      {businesses.length === 1 && (
+        <p className="short-ledger-hint">
+          1 business logged in {almanac.city.name}
+          {almanac.city.stateOrRegion ? `, ${almanac.city.stateOrRegion}` : ''} — add another or
+          check{' '}
+          {onOpenRealism ? (
+            <button type="button" className="link-btn" onClick={onOpenRealism}>
+              Realism Check
+            </button>
+          ) : (
+            'Realism Check'
+          )}{' '}
+          for tier baselines.
+        </p>
+      )}
     </div>
   );
 };

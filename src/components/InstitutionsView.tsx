@@ -18,9 +18,12 @@ import { CATEGORY_LABELS, toSlug } from '../lib/almanacUtils';
 interface InstitutionsViewProps {
   institutions: Institution[];
   wards: Ward[];
+  cityName: string;
+  cityRegion?: string;
   selectedEntity: SelectedEntity | null;
   onSelectEntity: (entity: SelectedEntity) => void;
   onAddInstitution: (inst: Institution) => void;
+  onOpenRealism?: () => void;
 }
 
 type CategoryGroup = 'all' | 'education' | 'safety' | 'civic';
@@ -29,9 +32,12 @@ type SortKey = 'name' | 'staffCount' | 'annualBudget' | 'foundedYear';
 export const InstitutionsView: React.FC<InstitutionsViewProps> = ({
   institutions,
   wards,
+  cityName,
+  cityRegion,
   selectedEntity,
   onSelectEntity,
   onAddInstitution,
+  onOpenRealism,
 }) => {
   const [group, setGroup] = useState<CategoryGroup>('all');
   const [sortKey, setSortKey] = useState<SortKey>('name');
@@ -361,7 +367,8 @@ export const InstitutionsView: React.FC<InstitutionsViewProps> = ({
             <tfoot>
               <tr className="table-summary-footer">
                 <td colSpan={4} className="mono">
-                  TOTAL ({filteredAndSorted.length} RECORDS)
+                  TOTAL ({filteredAndSorted.length}{' '}
+                  {filteredAndSorted.length === 1 ? 'RECORD' : 'RECORDS'})
                 </td>
                 <td className="num mono">{totals.staff.toLocaleString()}</td>
                 <td className="num mono">${totals.budget.toLocaleString()}</td>
@@ -371,6 +378,21 @@ export const InstitutionsView: React.FC<InstitutionsViewProps> = ({
           </table>
         )}
       </div>
+
+      {institutions.length === 1 && (
+        <p className="short-ledger-hint">
+          1 institution logged in {cityName}
+          {cityRegion ? `, ${cityRegion}` : ''} — add another or check{' '}
+          {onOpenRealism ? (
+            <button type="button" className="link-btn" onClick={onOpenRealism}>
+              Realism Check
+            </button>
+          ) : (
+            'Realism Check'
+          )}{' '}
+          for tier baselines.
+        </p>
+      )}
     </div>
   );
 };

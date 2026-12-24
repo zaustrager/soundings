@@ -20,7 +20,7 @@ interface QuickSearchModalProps {
 
 interface SearchHit {
   key: string;
-  kind: 'Neighborhood' | 'Institution' | 'Business' | 'Stub' | 'Timeline' | 'Unfiled Ref';
+  kind: 'Neighborhood' | 'Institution' | 'Business' | 'Site' | 'Stub' | 'Timeline' | 'Unfiled Ref';
   title: string;
   subtitle: string;
   action: () => void;
@@ -95,6 +95,23 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           subtitle: `${biz.sector} · ${biz.status}${biz.owner ? ` · ${biz.owner}` : ''}${biz.formerUse ? ` · Former: ${biz.formerUse}` : ''}`,
           action: () => {
             onSelectEntity({ id: biz.id, type: 'business' });
+            onClose();
+          },
+        });
+      }
+    }
+
+    for (const site of almanac.sites || []) {
+      const body = dossiers[site.id]?.body || '';
+      const haystack = `${site.name} ${site.id} ${site.category} ${site.significance || ''} ${site.notes || ''} ${body}`.toLowerCase();
+      if (!q || haystack.includes(q)) {
+        list.push({
+          key: `site-${site.id}`,
+          kind: 'Site',
+          title: site.name,
+          subtitle: `${site.category}${site.significance ? ` · ${site.significance}` : ''}`,
+          action: () => {
+            onSelectEntity({ id: site.id, type: 'site' });
             onClose();
           },
         });

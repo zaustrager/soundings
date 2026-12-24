@@ -17,6 +17,7 @@ interface WardsViewProps {
   onSelectEra: (eraId: string) => void;
   onSelectEntity: (entity: SelectedEntity) => void;
   onAddWard: (ward: Ward) => void;
+  onOpenRealism?: () => void;
 }
 
 type SortKey = 'name' | 'population' | 'medianRent' | 'foundedYear' | 'areaSqMi';
@@ -29,6 +30,7 @@ export const WardsView: React.FC<WardsViewProps> = ({
   onSelectEra,
   onSelectEntity,
   onAddWard,
+  onOpenRealism,
 }) => {
   const [sortKey, setSortKey] = useState<SortKey>('name');
   const [sortAsc, setSortAsc] = useState(true);
@@ -249,7 +251,8 @@ export const WardsView: React.FC<WardsViewProps> = ({
             <tfoot>
               <tr className="table-summary-footer">
                 <td colSpan={2} className="mono">
-                  TOTAL ({sorted.length} NEIGHBORHOODS)
+                  TOTAL ({sorted.length}{' '}
+                  {sorted.length === 1 ? 'NEIGHBORHOOD' : 'NEIGHBORHOODS'})
                 </td>
                 <td className="num mono">{totals.pop.toLocaleString()}</td>
                 <td className="num mono">Avg ${totals.avgRent.toLocaleString()}</td>
@@ -260,6 +263,22 @@ export const WardsView: React.FC<WardsViewProps> = ({
           </table>
         )}
       </div>
+
+      {wards.length === 1 && (
+        <p className="short-ledger-hint">
+          1 neighborhood logged in {almanac.city.name}
+          {almanac.city.stateOrRegion ? `, ${almanac.city.stateOrRegion}` : ''} — add another or
+          check{' '}
+          {onOpenRealism ? (
+            <button type="button" className="link-btn" onClick={onOpenRealism}>
+              Realism Check
+            </button>
+          ) : (
+            'Realism Check'
+          )}{' '}
+          for tier baselines.
+        </p>
+      )}
     </div>
   );
 };

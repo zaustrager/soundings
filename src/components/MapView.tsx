@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   Image as ImageIcon,
+  Landmark,
   Layers,
   Minus,
   Pencil,
@@ -11,34 +12,45 @@ import {
   RotateCcw,
   Route,
   Ruler,
+  Store,
   Trash2,
+  Waves,
   X,
 } from 'lucide-react';
 import type {
   AlmanacData,
   AppSettings,
+  Business,
+  BusinessSector,
   BusinessStatus,
   GeographyData,
   Institution,
   MapPoint,
   RoadFeature,
   SelectedEntity,
+  Site,
+  SiteCategory,
   TransitLine,
   Ward,
+  WaterFeature,
 } from '../types/soundings';
-import { toSlug } from '../lib/almanacUtils';
+import { SECTOR_LABELS, SITE_CATEGORY_LABELS, toSlug } from '../lib/almanacUtils';
 
 interface MapViewProps {
   slug: string;
   almanac: AlmanacData;
   settings: AppSettings;
   selectedEntity: SelectedEntity | null;
+  focusCoords?: { x: number; y: number; nonce: number } | null;
   onSelectEntity: (entity: SelectedEntity) => void;
   onUpdateWardCoords: (wardId: string, mapX: number, mapY: number) => void;
   onUpdateWardPolygon: (wardId: string, polygon: MapPoint[], mapX: number, mapY: number) => void;
   onAddWard: (ward: Ward) => void;
+  onAddBusiness: (biz: Business) => void;
+  onAddSite: (site: Site) => void;
   onUpdateInstitutionCoords: (instId: string, mapX: number, mapY: number) => void;
   onUpdateBusinessCoords: (bizId: string, mapX: number, mapY: number) => void;
+  onUpdateSiteCoords: (siteId: string, mapX: number, mapY: number) => void;
   onUpdateCityMapMeta: (patch: Partial<AlmanacData['city']>) => void;
   onUpdateTransitLines: (lines: TransitLine[]) => void;
   onUpdateGeography: (geography: GeographyData) => void;
@@ -50,15 +62,31 @@ const ROWS = 22;
 
 type MapNode = {
   id: string;
-  type: 'ward' | 'institution' | 'business';
+  type: 'ward' | 'institution' | 'business' | 'site';
   name: string;
   category?: Institution['category'];
   bizStatus?: BusinessStatus;
+  siteCategory?: SiteCategory;
   x: number;
   y: number;
 };
 
-type DrawMode = 'none' | 'road' | 'ward';
+type DrawMode = 'none' | 'road' | 'ward' | 'water' | 'place_business' | 'place_site';
+
+function pointInPolygon(pt: MapPoint, poly: MapPoint[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i].x;
+    const yi = poly[i].y;
+    const xj = poly[j].x;
+    const yj = poly[j].y;
+    const intersect =
+      yi > pt.y !== yj > pt.y &&
+      pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi + 1e-9) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
 
 function getWardTint(zoning: string): string {
   const z = zoning.toLowerCase();
@@ -78,17 +106,72 @@ function polygonCentroid(pts: MapPoint[]): MapPoint {
   };
 }
 
+interface LabelBox {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+function createLabelPlacer() {
+  const placed: LabelBox[] = [];
+  const candidateOffsets: [number, number][] = [
+    [0, 0],
+    [0, -14],
+    [0, 14],
+    [22, 0],
+    [-22, 0],
+    [0, -26],
+    [0, 26],
+    [32, -14],
+    [-32, -14],
+  ];
+
+  const overlaps = (a: LabelBox, b: LabelBox) =>
+    a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+
+  return (baseX: number, baseY: number, text: string, charW = 6.2, h = 13) => {
+    const w = Math.max(28, text.length * charW + 8);
+    for (const [dx, dy] of candidateOffsets) {
+      const cx = baseX + dx;
+      const cy = baseY + dy;
+      const box: LabelBox = {
+        x1: cx - w / 2,
+        y1: cy - h + 2,
+        x2: cx + w / 2,
+        y2: cy + 2,
+      };
+      if (!placed.some((p) => overlaps(box, p))) {
+        placed.push(box);
+        return { x: cx, y: cy };
+      }
+    }
+    const fallback: LabelBox = {
+      x1: baseX - w / 2,
+      y1: baseY - h + 2,
+      x2: baseX + w / 2,
+      y2: baseY + 2,
+    };
+    placed.push(fallback);
+    return { x: baseX, y: baseY };
+  };
+}
+
 export const MapView: React.FC<MapViewProps> = ({
   slug,
   almanac,
   settings,
   selectedEntity,
+  focusCoords,
   onSelectEntity,
   onUpdateWardCoords,
   onUpdateWardPolygon,
   onAddWard,
+  onAddBusiness,
+  onAddSite,
   onUpdateInstitutionCoords,
   onUpdateBusinessCoords,
+  onUpdateSiteCoords,
   onUpdateCityMapMeta,
   onUpdateTransitLines,
   onUpdateGeography,
@@ -99,6 +182,7 @@ export const MapView: React.FC<MapViewProps> = ({
   const [showRoads, setShowRoads] = useState(true);
   const [showInstitutions, setShowInstitutions] = useState(true);
   const [showBusinesses, setShowBusinesses] = useState(true);
+  const [showSites, setShowSites] = useState(true);
   const [showTransit, setShowTransit] = useState(false);
 
   // Tools
@@ -113,19 +197,43 @@ export const MapView: React.FC<MapViewProps> = ({
   const [roadNameDraft, setRoadNameDraft] = useState('');
   const [roadTierDraft, setRoadTierDraft] = useState<'primary' | 'secondary'>('secondary');
 
+  // Pending Water Save Strip
+  const [pendingWaterPoints, setPendingWaterPoints] = useState<MapPoint[] | null>(null);
+  const [waterNameDraft, setWaterNameDraft] = useState('');
+  const [waterKindDraft, setWaterKindDraft] = useState<'harbor' | 'river'>('river');
+
   // Pending Ward Draw Target
   const [wardDrawTargetId, setWardDrawTargetId] = useState<string>(
     almanac.wards[0]?.id || '__new__'
   );
   const [newWardNameDraft, setNewWardNameDraft] = useState('');
 
-  // Selected Road for Editing
+  // Pending New/Existing Business Placement
+  const [placeBizTargetId, setPlaceBizTargetId] = useState<string>('__new__');
+  const [pendingBizCoords, setPendingBizCoords] = useState<MapPoint | null>(null);
+  const [bizNameDraft, setBizNameDraft] = useState('');
+  const [bizSectorDraft, setBizSectorDraft] = useState<BusinessSector>('retail');
+  const [bizStatusDraft, setBizStatusDraft] = useState<BusinessStatus>('operating');
+  const [bizWardDraft, setBizWardDraft] = useState<string>(almanac.wards[0]?.id || '');
+
+  // Pending New/Existing Site Placement
+  const [placeSiteTargetId, setPlaceSiteTargetId] = useState<string>('__new__');
+  const [pendingSiteCoords, setPendingSiteCoords] = useState<MapPoint | null>(null);
+  const [siteNameDraft, setSiteNameDraft] = useState('');
+  const [siteCategoryDraft, setSiteCategoryDraft] = useState<SiteCategory>('residence');
+  const [siteWardDraft, setSiteWardDraft] = useState<string>(almanac.wards[0]?.id || '');
+  const [siteSigDraft, setSiteSigDraft] = useState('');
+
+  // Selected Road or Water Feature for Editing
   const [selectedRoadId, setSelectedRoadId] = useState<string | null>(null);
+  const [selectedWaterId, setSelectedWaterId] = useState<string | null>(null);
+  const [extendingRoadId, setExtendingRoadId] = useState<string | null>(null);
+  const [snapPreviewPt, setSnapPreviewPt] = useState<MapPoint | null>(null);
 
   // Unplaced & Transit Route Rename
   const [placingTarget, setPlacingTarget] = useState<{
     id: string;
-    type: 'ward' | 'institution' | 'business';
+    type: 'ward' | 'institution' | 'business' | 'site';
     name: string;
   } | null>(null);
   const [unplacedOpen, setUnplacedOpen] = useState(true);
@@ -140,11 +248,15 @@ export const MapView: React.FC<MapViewProps> = ({
   );
   const draggingPinRef = useRef<{
     id: string;
-    type: 'ward' | 'institution' | 'business';
+    type: 'ward' | 'institution' | 'business' | 'site';
     moved: boolean;
   } | null>(null);
   const draggingRoadVertexRef = useRef<{
     roadId: string;
+    vertexIdx: number;
+  } | null>(null);
+  const draggingWaterVertexRef = useRef<{
+    waterId: string;
     vertexIdx: number;
   } | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -170,6 +282,14 @@ export const MapView: React.FC<MapViewProps> = ({
       active = false;
     };
   }, [slug, almanac.city.mapBackgroundImage]);
+
+  useEffect(() => {
+    if (!focusCoords || !svgRef.current) return;
+    const rect = svgRef.current.getBoundingClientRect();
+    const targetPanX = rect.width / 2 - focusCoords.x * GRID_SIZE * zoom;
+    const targetPanY = rect.height / 2 - focusCoords.y * GRID_SIZE * zoom;
+    setPan({ x: targetPanX, y: targetPanY });
+  }, [focusCoords, zoom]);
 
   const placedNodes = useMemo<MapNode[]>(() => {
     const nodes: MapNode[] = [];
@@ -202,11 +322,23 @@ export const MapView: React.FC<MapViewProps> = ({
         });
       }
     }
+    for (const s of almanac.sites || []) {
+      if (typeof s.mapX === 'number' && typeof s.mapY === 'number') {
+        nodes.push({
+          id: s.id,
+          type: 'site',
+          name: s.name,
+          siteCategory: s.category,
+          x: s.mapX,
+          y: s.mapY,
+        });
+      }
+    }
     return nodes;
-  }, [almanac.wards, almanac.institutions, almanac.businesses]);
+  }, [almanac.wards, almanac.institutions, almanac.businesses, almanac.sites]);
 
   const unplacedItems = useMemo(() => {
-    const items: { id: string; type: 'ward' | 'institution' | 'business'; name: string }[] = [];
+    const items: { id: string; type: 'ward' | 'institution' | 'business' | 'site'; name: string }[] = [];
     for (const w of almanac.wards) {
       if (typeof w.mapX !== 'number' || typeof w.mapY !== 'number') {
         items.push({ id: w.id, type: 'ward', name: w.name });
@@ -222,8 +354,13 @@ export const MapView: React.FC<MapViewProps> = ({
         items.push({ id: b.id, type: 'business', name: b.name });
       }
     }
+    for (const s of almanac.sites || []) {
+      if (typeof s.mapX !== 'number' || typeof s.mapY !== 'number') {
+        items.push({ id: s.id, type: 'site', name: s.name });
+      }
+    }
     return items;
-  }, [almanac.wards, almanac.institutions, almanac.businesses]);
+  }, [almanac.wards, almanac.institutions, almanac.businesses, almanac.sites]);
 
   const nodeMap = useMemo(() => new Map(placedNodes.map((n) => [n.id, n])), [placedNodes]);
 
@@ -241,17 +378,17 @@ export const MapView: React.FC<MapViewProps> = ({
   }, [geography.roads, placedNodes]);
 
   const clientToGrid = useCallback(
-    (clientX: number, clientY: number, shiftHeld = false): MapPoint => {
+    (clientX: number, clientY: number, shiftHeld = false, fineMode = false): MapPoint => {
       const svg = svgRef.current;
       if (!svg) return { x: 10, y: 10 };
       const rect = svg.getBoundingClientRect();
       const rawX = (clientX - rect.left - pan.x) / zoom / GRID_SIZE;
       const rawY = (clientY - rect.top - pan.y) / zoom / GRID_SIZE;
 
-      // Snap to nearby road endpoint or pin if Shift held or snapToGrid enabled
-      if (shiftHeld || settings.map.snapToGrid) {
+      // Snap to nearby road endpoint or pin when Shift is held
+      if (shiftHeld) {
         let best: MapPoint | null = null;
-        let bestDist = 0.65;
+        let bestDist = 0.75;
         for (const t of snapTargets) {
           const d = Math.hypot(t.x - rawX, t.y - rawY);
           if (d < bestDist) {
@@ -259,19 +396,28 @@ export const MapView: React.FC<MapViewProps> = ({
             best = t;
           }
         }
-        if (best && shiftHeld) {
+        if (best) {
           return { x: best.x, y: best.y };
         }
       }
 
-      const snap = settings.map.snapToGrid;
+      const useGridSnap = !fineMode && settings.map.snapToGrid && !shiftHeld;
+      const minBound = fineMode ? -3 : 0.2;
+      const maxColBound = fineMode ? COLS + 3 : COLS - 0.2;
+      const maxRowBound = fineMode ? ROWS + 3 : ROWS - 0.2;
       const x = Math.max(
-        0.5,
-        Math.min(COLS - 0.5, snap ? Math.round(rawX * 2) / 2 : Number(rawX.toFixed(2)))
+        minBound,
+        Math.min(
+          maxColBound,
+          useGridSnap ? Math.round(rawX * 2) / 2 : Number(rawX.toFixed(2))
+        )
       );
       const y = Math.max(
-        0.5,
-        Math.min(ROWS - 0.5, snap ? Math.round(rawY * 2) / 2 : Number(rawY.toFixed(2)))
+        minBound,
+        Math.min(
+          maxRowBound,
+          useGridSnap ? Math.round(rawY * 2) / 2 : Number(rawY.toFixed(2))
+        )
       );
       return { x, y };
     },
@@ -280,10 +426,31 @@ export const MapView: React.FC<MapViewProps> = ({
 
   const finishDraw = useCallback(() => {
     if (drawMode === 'road') {
-      if (draftPoints.length >= 2) {
+      if (extendingRoadId && draftPoints.length >= 2) {
+        const nextRoads = geography.roads.map((r) =>
+          r.id === extendingRoadId ? { ...r, points: draftPoints } : r
+        );
+        onUpdateGeography({ ...geography, roads: nextRoads });
+        setSelectedRoadId(extendingRoadId);
+        setExtendingRoadId(null);
+      } else if (draftPoints.length >= 2) {
         setPendingRoadPoints(draftPoints);
         setRoadNameDraft(`New Corridor ${geography.roads.length + 1}`);
         setRoadTierDraft('secondary');
+      }
+      setDraftPoints([]);
+      setCursorPt(null);
+      setSnapPreviewPt(null);
+      setDrawMode('none');
+    } else if (drawMode === 'water') {
+      const minPts = waterKindDraft === 'harbor' ? 3 : 2;
+      if (draftPoints.length >= minPts) {
+        setPendingWaterPoints(draftPoints);
+        setWaterNameDraft(
+          waterKindDraft === 'harbor'
+            ? `New Harbor / Bay ${geography.water.length + 1}`
+            : `New River / Canal ${geography.water.length + 1}`
+        );
       }
       setDraftPoints([]);
       setCursorPt(null);
@@ -323,7 +490,10 @@ export const MapView: React.FC<MapViewProps> = ({
   }, [
     drawMode,
     draftPoints,
-    geography.roads.length,
+    extendingRoadId,
+    geography,
+    onUpdateGeography,
+    waterKindDraft,
     wardDrawTargetId,
     almanac.wards,
     newWardNameDraft,
@@ -331,7 +501,7 @@ export const MapView: React.FC<MapViewProps> = ({
     onUpdateWardPolygon,
   ]);
 
-  // Keyboard shortcuts during Draw Road / Draw Ward
+  // Keyboard shortcuts during Draw Road / Draw Water / Draw Ward
   useEffect(() => {
     if (drawMode === 'none') return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -339,6 +509,8 @@ export const MapView: React.FC<MapViewProps> = ({
         e.preventDefault();
         setDraftPoints([]);
         setCursorPt(null);
+        setSnapPreviewPt(null);
+        setExtendingRoadId(null);
         setDrawMode('none');
       } else if (e.key === 'Enter') {
         e.preventDefault();
@@ -356,9 +528,68 @@ export const MapView: React.FC<MapViewProps> = ({
   }, [drawMode, finishDraw]);
 
   const handleSvgMouseDown = (e: React.MouseEvent<SVGSVGElement>) => {
+    // Middle mouse button always pans, even while drawing
+    if (e.button === 1) {
+      e.preventDefault();
+      panningRef.current = {
+        startX: e.clientX,
+        startY: e.clientY,
+        origX: pan.x,
+        origY: pan.y,
+      };
+      return;
+    }
+
+    if (drawMode === 'place_business') {
+      if (e.button !== 0) return;
+      const pt = clientToGrid(e.clientX, e.clientY, e.shiftKey, true);
+      if (placeBizTargetId !== '__new__') {
+        onUpdateBusinessCoords(placeBizTargetId, pt.x, pt.y);
+        onSelectEntity({ id: placeBizTargetId, type: 'business' });
+        setDrawMode('none');
+        setPlaceBizTargetId('__new__');
+      } else {
+        // Auto-detect containing neighborhood polygon if available
+        const containingWard = almanac.wards.find(
+          (w) => w.polygon && w.polygon.length >= 3 && pointInPolygon(pt, w.polygon)
+        );
+        setBizWardDraft(containingWard?.id || almanac.wards[0]?.id || '');
+        setPendingBizCoords(pt);
+        setBizNameDraft('');
+        setDrawMode('none');
+      }
+      return;
+    }
+
+    if (drawMode === 'place_site') {
+      if (e.button !== 0) return;
+      const pt = clientToGrid(e.clientX, e.clientY, e.shiftKey, true);
+      if (placeSiteTargetId !== '__new__') {
+        onUpdateSiteCoords(placeSiteTargetId, pt.x, pt.y);
+        onSelectEntity({ id: placeSiteTargetId, type: 'site' });
+        setDrawMode('none');
+        setPlaceSiteTargetId('__new__');
+      } else {
+        const containingWard = almanac.wards.find(
+          (w) => w.polygon && w.polygon.length >= 3 && pointInPolygon(pt, w.polygon)
+        );
+        setSiteWardDraft(containingWard?.id || almanac.wards[0]?.id || '');
+        setPendingSiteCoords(pt);
+        setSiteNameDraft('');
+        setSiteSigDraft('');
+        setDrawMode('none');
+      }
+      return;
+    }
+
     if (drawMode !== 'none') {
+      if (e.button === 2) return; // handled by onContextMenu
       if (e.detail >= 2) return; // handled by double-click
-      const pt = clientToGrid(e.clientX, e.clientY, e.shiftKey);
+      const fine = drawMode === 'road' || drawMode === 'water';
+      const pt = clientToGrid(e.clientX, e.clientY, e.shiftKey, fine);
+      // Avoid duplicate point at exact same coords
+      const last = draftPoints[draftPoints.length - 1];
+      if (last && Math.hypot(last.x - pt.x, last.y - pt.y) < 0.08) return;
       setDraftPoints((prev) => [...prev, pt]);
       return;
     }
@@ -369,8 +600,10 @@ export const MapView: React.FC<MapViewProps> = ({
         onUpdateWardCoords(placingTarget.id, pt.x, pt.y);
       } else if (placingTarget.type === 'institution') {
         onUpdateInstitutionCoords(placingTarget.id, pt.x, pt.y);
-      } else {
+      } else if (placingTarget.type === 'business') {
         onUpdateBusinessCoords(placingTarget.id, pt.x, pt.y);
+      } else {
+        onUpdateSiteCoords(placingTarget.id, pt.x, pt.y);
       }
       setPlacingTarget(null);
       return;
@@ -378,6 +611,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
     if (e.target === svgRef.current || (e.target as HTMLElement).dataset.bg === 'true') {
       setSelectedRoadId(null);
+      setSelectedWaterId(null);
       panningRef.current = {
         startX: e.clientX,
         startY: e.clientY,
@@ -388,20 +622,43 @@ export const MapView: React.FC<MapViewProps> = ({
   };
 
   const handleSvgDoubleClick = () => {
-    if (drawMode !== 'none') {
+    if (drawMode !== 'none' && drawMode !== 'place_business' && drawMode !== 'place_site') {
       finishDraw();
     }
   };
 
   const handleSvgMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (drawMode !== 'none') {
-      setCursorPt(clientToGrid(e.clientX, e.clientY, e.shiftKey));
+    if (panningRef.current) {
+      setPan({
+        x: panningRef.current.origX + (e.clientX - panningRef.current.startX),
+        y: panningRef.current.origY + (e.clientY - panningRef.current.startY),
+      });
+      return;
+    }
+
+    if (drawMode !== 'none' && drawMode !== 'place_business' && drawMode !== 'place_site') {
+      const fine = drawMode === 'road' || drawMode === 'water';
+      const pt = clientToGrid(e.clientX, e.clientY, e.shiftKey, fine);
+      setCursorPt(pt);
+      setSnapPreviewPt(e.shiftKey ? pt : null);
+      return;
+    }
+
+    if (draggingWaterVertexRef.current) {
+      const { waterId, vertexIdx } = draggingWaterVertexRef.current;
+      const pt = clientToGrid(e.clientX, e.clientY, e.shiftKey, true);
+      const nextWater = geography.water.map((w) => {
+        if (w.id !== waterId) return w;
+        const pts = w.points.map((p, idx) => (idx === vertexIdx ? pt : p));
+        return { ...w, points: pts };
+      });
+      onUpdateGeography({ ...geography, water: nextWater });
       return;
     }
 
     if (draggingRoadVertexRef.current) {
       const { roadId, vertexIdx } = draggingRoadVertexRef.current;
-      const pt = clientToGrid(e.clientX, e.clientY, e.shiftKey);
+      const pt = clientToGrid(e.clientX, e.clientY, e.shiftKey, true);
       const nextRoads = geography.roads.map((r) => {
         if (r.id !== roadId) return r;
         const pts = r.points.map((p, idx) => (idx === vertexIdx ? pt : p));
@@ -418,17 +675,12 @@ export const MapView: React.FC<MapViewProps> = ({
         onUpdateWardCoords(draggingPinRef.current.id, pt.x, pt.y);
       } else if (draggingPinRef.current.type === 'institution') {
         onUpdateInstitutionCoords(draggingPinRef.current.id, pt.x, pt.y);
-      } else {
+      } else if (draggingPinRef.current.type === 'business') {
         onUpdateBusinessCoords(draggingPinRef.current.id, pt.x, pt.y);
+      } else {
+        onUpdateSiteCoords(draggingPinRef.current.id, pt.x, pt.y);
       }
       return;
-    }
-
-    if (panningRef.current) {
-      setPan({
-        x: panningRef.current.origX + (e.clientX - panningRef.current.startX),
-        y: panningRef.current.origY + (e.clientY - panningRef.current.startY),
-      });
     }
   };
 
@@ -436,6 +688,7 @@ export const MapView: React.FC<MapViewProps> = ({
     panningRef.current = null;
     draggingPinRef.current = null;
     draggingRoadVertexRef.current = null;
+    draggingWaterVertexRef.current = null;
   };
 
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
@@ -500,6 +753,126 @@ export const MapView: React.FC<MapViewProps> = ({
       roads: geography.roads.filter((r) => r.id !== selectedRoad.id),
     });
     setSelectedRoadId(null);
+  };
+
+  const handleInsertRoadVertex = (roadId: string, insertAfterIdx: number, pt: MapPoint) => {
+    const nextRoads = geography.roads.map((r) => {
+      if (r.id !== roadId) return r;
+      const nextPts = [...r.points];
+      nextPts.splice(insertAfterIdx + 1, 0, pt);
+      return { ...r, points: nextPts };
+    });
+    onUpdateGeography({ ...geography, roads: nextRoads });
+  };
+
+  const handleDeleteRoadVertex = (roadId: string, vertexIdx: number) => {
+    const nextRoads = geography.roads.map((r) => {
+      if (r.id !== roadId || r.points.length <= 2) return r;
+      return { ...r, points: r.points.filter((_, idx) => idx !== vertexIdx) };
+    });
+    onUpdateGeography({ ...geography, roads: nextRoads });
+  };
+
+  const handleExtendSelectedRoad = () => {
+    if (!selectedRoad) return;
+    setExtendingRoadId(selectedRoad.id);
+    setDraftPoints([...selectedRoad.points]);
+    setSelectedRoadId(null);
+    setDrawMode('road');
+  };
+
+  const handleSaveNewWater = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingWaterPoints) return;
+    const minPts = waterKindDraft === 'harbor' ? 3 : 2;
+    if (pendingWaterPoints.length < minPts) return;
+    const name = waterNameDraft.trim() || 'Unnamed Waterway';
+    let id = toSlug(name);
+    let n = 2;
+    while (geography.water.some((w) => w.id === id)) {
+      id = `${toSlug(name)}-${n++}`;
+    }
+    const newWater: WaterFeature = {
+      id,
+      name,
+      kind: waterKindDraft,
+      points: pendingWaterPoints,
+    };
+    onUpdateGeography({
+      ...geography,
+      water: [...geography.water, newWater],
+    });
+    setPendingWaterPoints(null);
+    setSelectedWaterId(id);
+  };
+
+  const selectedWater = useMemo(
+    () => (selectedWaterId ? geography.water.find((w) => w.id === selectedWaterId) || null : null),
+    [geography.water, selectedWaterId]
+  );
+
+  const handleUpdateSelectedWater = (patch: Partial<WaterFeature>) => {
+    if (!selectedWater) return;
+    onUpdateGeography({
+      ...geography,
+      water: geography.water.map((w) => (w.id === selectedWater.id ? { ...w, ...patch } : w)),
+    });
+  };
+
+  const handleDeleteSelectedWater = () => {
+    if (!selectedWater) return;
+    onUpdateGeography({
+      ...geography,
+      water: geography.water.filter((w) => w.id !== selectedWater.id),
+    });
+    setSelectedWaterId(null);
+  };
+
+  const handleSaveNewBusinessOnMap = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingBizCoords || !bizNameDraft.trim()) return;
+    const name = bizNameDraft.trim();
+    let id = toSlug(name);
+    let n = 2;
+    while ((almanac.businesses || []).some((b) => b.id === id)) {
+      id = `${toSlug(name)}-${n++}`;
+    }
+    onAddBusiness({
+      id,
+      name,
+      wardId: bizWardDraft || almanac.wards[0]?.id || '',
+      sector: bizSectorDraft,
+      status: bizStatusDraft,
+      openedYear: new Date().getFullYear(),
+      employees: 8,
+      mapX: pendingBizCoords.x,
+      mapY: pendingBizCoords.y,
+    });
+    setPendingBizCoords(null);
+    setBizNameDraft('');
+  };
+
+  const handleSaveNewSiteOnMap = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingSiteCoords || !siteNameDraft.trim()) return;
+    const name = siteNameDraft.trim();
+    let id = toSlug(name);
+    let n = 2;
+    while ((almanac.sites || []).some((s) => s.id === id)) {
+      id = `${toSlug(name)}-${n++}`;
+    }
+    onAddSite({
+      id,
+      name,
+      wardId: siteWardDraft || almanac.wards[0]?.id || '',
+      category: siteCategoryDraft,
+      significance: siteSigDraft.trim() || undefined,
+      mapX: pendingSiteCoords.x,
+      mapY: pendingSiteCoords.y,
+    });
+    setPendingSiteCoords(null);
+    setSiteNameDraft('');
+    setSiteSigDraft('');
   };
 
   const handlePickBackground = async () => {
@@ -641,6 +1014,13 @@ export const MapView: React.FC<MapViewProps> = ({
           </button>
           <button
             type="button"
+            className={`layer-chip ${showSites ? 'active' : ''}`}
+            onClick={() => setShowSites((v) => !v)}
+          >
+            Sites ({(almanac.sites || []).length})
+          </button>
+          <button
+            type="button"
             className={`layer-chip ${showTransit ? 'active' : ''}`}
             onClick={() => setShowTransit((v) => !v)}
           >
@@ -656,6 +1036,7 @@ export const MapView: React.FC<MapViewProps> = ({
               onClick={() => {
                 setMeasureMode(false);
                 setSelectedRoadId(null);
+                setSelectedWaterId(null);
                 setDraftPoints([]);
                 setCursorPt(null);
                 setDrawMode((m) => (m === 'road' ? 'none' : 'road'));
@@ -665,16 +1046,63 @@ export const MapView: React.FC<MapViewProps> = ({
             </button>
             <button
               type="button"
+              className={`layer-chip ${drawMode === 'water' ? 'active warn' : ''}`}
+              onClick={() => {
+                setMeasureMode(false);
+                setSelectedRoadId(null);
+                setSelectedWaterId(null);
+                setDraftPoints([]);
+                setCursorPt(null);
+                setDrawMode((m) => (m === 'water' ? 'none' : 'water'));
+              }}
+            >
+              <Waves size={13} /> + Draw Water
+            </button>
+            <button
+              type="button"
               className={`layer-chip ${drawMode === 'ward' ? 'active warn' : ''}`}
               onClick={() => {
                 setMeasureMode(false);
                 setSelectedRoadId(null);
+                setSelectedWaterId(null);
                 setDraftPoints([]);
                 setCursorPt(null);
                 setDrawMode((m) => (m === 'ward' ? 'none' : 'ward'));
               }}
             >
               <Pencil size={13} /> Draw Neighborhood
+            </button>
+            <button
+              type="button"
+              className={`layer-chip ${drawMode === 'place_business' ? 'active warn' : ''}`}
+              onClick={() => {
+                setMeasureMode(false);
+                setSelectedRoadId(null);
+                setSelectedWaterId(null);
+                setPendingBizCoords(null);
+                setPendingSiteCoords(null);
+                setDraftPoints([]);
+                setCursorPt(null);
+                setDrawMode((m) => (m === 'place_business' ? 'none' : 'place_business'));
+              }}
+            >
+              <Store size={13} /> + Place Business
+            </button>
+            <button
+              type="button"
+              className={`layer-chip ${drawMode === 'place_site' ? 'active warn' : ''}`}
+              onClick={() => {
+                setMeasureMode(false);
+                setSelectedRoadId(null);
+                setSelectedWaterId(null);
+                setPendingBizCoords(null);
+                setPendingSiteCoords(null);
+                setDraftPoints([]);
+                setCursorPt(null);
+                setDrawMode((m) => (m === 'place_site' ? 'none' : 'place_site'));
+              }}
+            >
+              <Landmark size={13} /> + Place Site
             </button>
           </div>
 
@@ -748,10 +1176,56 @@ export const MapView: React.FC<MapViewProps> = ({
       {drawMode === 'road' && (
         <div className="authoring-banner">
           <span>
-            <strong>Draw Road:</strong> Click to add vertices · Hold <kbd>Shift</kbd> to snap to endpoints · <kbd>Double-click</kbd> or <kbd>Enter</kbd> to finish · <kbd>Backspace</kbd> undo · <kbd>Esc</kbd> cancel
+            <strong>{extendingRoadId ? 'Extend Road:' : 'Draw Road:'}</strong> Click anywhere to place points (free-form) · Hold <kbd>Shift</kbd> to snap to endpoints · <kbd>Right-click</kbd> or <kbd>Backspace</kbd> undo · <kbd>Double-click</kbd> or <kbd>Enter</kbd> finish
           </span>
           <div className="authoring-banner-actions">
+            {draftPoints.length > 0 && (
+              <button
+                type="button"
+                className="btn-ghost btn-xs"
+                onClick={() => setDraftPoints((prev) => prev.slice(0, -1))}
+              >
+                Undo Point
+              </button>
+            )}
             {draftPoints.length >= 2 && (
+              <button type="button" className="btn-primary btn-xs" onClick={finishDraw}>
+                <Check size={12} /> Finish ({draftPoints.length} pts)
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-ghost btn-xs"
+              onClick={() => {
+                setDrawMode('none');
+                setDraftPoints([]);
+                setExtendingRoadId(null);
+                setSnapPreviewPt(null);
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {drawMode === 'water' && (
+        <div className="authoring-banner">
+          <div className="authoring-ward-target">
+            <strong>Draw Water Feature:</strong>
+            <select
+              value={waterKindDraft}
+              onChange={(e) => setWaterKindDraft(e.target.value as 'harbor' | 'river')}
+            >
+              <option value="river">River / Canal / Stream</option>
+              <option value="harbor">Ocean / Harbor / Lake (Polygon)</option>
+            </select>
+            <span className="authoring-hint">
+              Click to add points · <kbd>Double-click</kbd> or <kbd>Enter</kbd> to finish · <kbd>Backspace</kbd> undo · <kbd>Esc</kbd> cancel
+            </span>
+          </div>
+          <div className="authoring-banner-actions">
+            {draftPoints.length >= (waterKindDraft === 'harbor' ? 3 : 2) && (
               <button type="button" className="btn-primary btn-xs" onClick={finishDraw}>
                 <Check size={12} /> Finish ({draftPoints.length} pts)
               </button>
@@ -768,6 +1242,254 @@ export const MapView: React.FC<MapViewProps> = ({
             </button>
           </div>
         </div>
+      )}
+
+      {pendingWaterPoints && (
+        <form className="authoring-banner" onSubmit={handleSaveNewWater}>
+          <div className="authoring-ward-target">
+            <strong>Save Water Feature:</strong>
+            <input
+              type="text"
+              value={waterNameDraft}
+              onChange={(e) => setWaterNameDraft(e.target.value)}
+              placeholder="Water feature name"
+              autoFocus
+              required
+            />
+            <select
+              value={waterKindDraft}
+              onChange={(e) => setWaterKindDraft(e.target.value as 'harbor' | 'river')}
+            >
+              <option value="river">River / Canal / Stream</option>
+              <option value="harbor">Ocean / Harbor / Lake</option>
+            </select>
+          </div>
+          <div className="authoring-banner-actions">
+            <button type="submit" className="btn-primary btn-xs">
+              Save Water
+            </button>
+            <button
+              type="button"
+              className="btn-ghost btn-xs"
+              onClick={() => setPendingWaterPoints(null)}
+            >
+              Discard
+            </button>
+          </div>
+        </form>
+      )}
+
+      {selectedWater && drawMode === 'none' && (
+        <div className="road-inspector-strip">
+          <span className="mono road-inspector-tag">WATER</span>
+          <input
+            type="text"
+            value={selectedWater.name}
+            onChange={(e) => handleUpdateSelectedWater({ name: e.target.value })}
+            aria-label="Water feature name"
+          />
+          <select
+            value={selectedWater.kind}
+            onChange={(e) =>
+              handleUpdateSelectedWater({ kind: e.target.value as 'harbor' | 'river' })
+            }
+          >
+            <option value="river">River / Canal / Stream</option>
+            <option value="harbor">Ocean / Harbor / Lake</option>
+          </select>
+          <span className="authoring-hint">Drag handles on map to reshape</span>
+          <button
+            type="button"
+            className="btn-ghost btn-xs text-warn"
+            onClick={handleDeleteSelectedWater}
+          >
+            <Trash2 size={12} /> Delete
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setSelectedWaterId(null)}
+            title="Done editing water feature"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {drawMode === 'place_business' && (
+        <div className="authoring-banner">
+          <div className="authoring-ward-target">
+            <strong>Place Business:</strong>
+            <select
+              value={placeBizTargetId}
+              onChange={(e) => setPlaceBizTargetId(e.target.value)}
+            >
+              <option value="__new__">+ Create New Business at Click</option>
+              {(almanac.businesses || [])
+                .filter((b) => !b.archived)
+                .map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {typeof b.mapX === 'number' ? `Move: ${b.name}` : `Place Unplaced: ${b.name}`}
+                  </option>
+                ))}
+            </select>
+            <span className="authoring-hint">Click anywhere on the map to place the pin</span>
+          </div>
+          <button
+            type="button"
+            className="btn-ghost btn-xs"
+            onClick={() => setDrawMode('none')}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {pendingBizCoords && (
+        <form className="authoring-banner" onSubmit={handleSaveNewBusinessOnMap}>
+          <div className="authoring-ward-target">
+            <strong>New Business at ({pendingBizCoords.x}, {pendingBizCoords.y}):</strong>
+            <input
+              type="text"
+              placeholder="Business name..."
+              value={bizNameDraft}
+              onChange={(e) => setBizNameDraft(e.target.value)}
+              autoFocus
+              required
+            />
+            <select
+              value={bizSectorDraft}
+              onChange={(e) => setBizSectorDraft(e.target.value as BusinessSector)}
+            >
+              {Object.entries(SECTOR_LABELS).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <select
+              value={bizWardDraft}
+              onChange={(e) => setBizWardDraft(e.target.value)}
+            >
+              <option value="">Unassigned</option>
+              {almanac.wards
+                .filter((w) => !w.archived)
+                .map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
+            </select>
+            <select
+              value={bizStatusDraft}
+              onChange={(e) => setBizStatusDraft(e.target.value as BusinessStatus)}
+            >
+              <option value="operating">Operating</option>
+              <option value="closed">Closed</option>
+              <option value="vacant">Vacant</option>
+            </select>
+          </div>
+          <div className="authoring-banner-actions">
+            <button type="submit" className="btn-primary btn-xs">
+              Place Business
+            </button>
+            <button
+              type="button"
+              className="btn-ghost btn-xs"
+              onClick={() => setPendingBizCoords(null)}
+            >
+              Discard
+            </button>
+          </div>
+        </form>
+      )}
+
+      {drawMode === 'place_site' && (
+        <div className="authoring-banner">
+          <div className="authoring-ward-target">
+            <strong>Place Site:</strong>
+            <select
+              value={placeSiteTargetId}
+              onChange={(e) => setPlaceSiteTargetId(e.target.value)}
+            >
+              <option value="__new__">+ Create New Site at Click</option>
+              {(almanac.sites || [])
+                .filter((s) => !s.archived)
+                .map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {typeof s.mapX === 'number' ? `Move: ${s.name}` : `Place Unplaced: ${s.name}`}
+                  </option>
+                ))}
+            </select>
+            <span className="authoring-hint">
+              Click anywhere on the map (houses, landmarks, ruins, etc.)
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn-ghost btn-xs"
+            onClick={() => setDrawMode('none')}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {pendingSiteCoords && (
+        <form className="authoring-banner" onSubmit={handleSaveNewSiteOnMap}>
+          <div className="authoring-ward-target">
+            <strong>New Site at ({pendingSiteCoords.x}, {pendingSiteCoords.y}):</strong>
+            <input
+              type="text"
+              placeholder="Site name (e.g. Old Harlow House)..."
+              value={siteNameDraft}
+              onChange={(e) => setSiteNameDraft(e.target.value)}
+              autoFocus
+              required
+            />
+            <select
+              value={siteCategoryDraft}
+              onChange={(e) => setSiteCategoryDraft(e.target.value as SiteCategory)}
+            >
+              {Object.entries(SITE_CATEGORY_LABELS).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <select
+              value={siteWardDraft}
+              onChange={(e) => setSiteWardDraft(e.target.value)}
+            >
+              <option value="">Unassigned</option>
+              {almanac.wards
+                .filter((w) => !w.archived)
+                .map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
+            </select>
+            <input
+              type="text"
+              placeholder="Note / significance (optional)"
+              value={siteSigDraft}
+              onChange={(e) => setSiteSigDraft(e.target.value)}
+            />
+          </div>
+          <div className="authoring-banner-actions">
+            <button type="submit" className="btn-primary btn-xs">
+              Place Site
+            </button>
+            <button
+              type="button"
+              className="btn-ghost btn-xs"
+              onClick={() => setPendingSiteCoords(null)}
+            >
+              Discard
+            </button>
+          </div>
+        </form>
       )}
 
       {drawMode === 'ward' && (
@@ -872,7 +1594,14 @@ export const MapView: React.FC<MapViewProps> = ({
             <option value="primary">Primary Arterial</option>
             <option value="secondary">Secondary Street</option>
           </select>
-          <span className="authoring-hint">Drag handles on map to reshape</span>
+          <span className="authoring-hint">Drag vertices · Click + to split · Right-click vertex to remove</span>
+          <button
+            type="button"
+            className="btn-ghost btn-xs"
+            onClick={handleExtendSelectedRoad}
+          >
+            <Plus size={12} /> Extend
+          </button>
           <button
             type="button"
             className="btn-ghost btn-xs text-warn"
@@ -986,11 +1715,64 @@ export const MapView: React.FC<MapViewProps> = ({
           className={`map-svg ${placingTarget || drawMode !== 'none' ? 'placing-cursor' : ''}`}
           onMouseDown={handleSvgMouseDown}
           onDoubleClick={handleSvgDoubleClick}
+          onContextMenu={(e) => {
+            if (drawMode === 'place_business') {
+      if (e.button !== 0) return;
+      const pt = clientToGrid(e.clientX, e.clientY, e.shiftKey, true);
+      if (placeBizTargetId !== '__new__') {
+        onUpdateBusinessCoords(placeBizTargetId, pt.x, pt.y);
+        onSelectEntity({ id: placeBizTargetId, type: 'business' });
+        setDrawMode('none');
+        setPlaceBizTargetId('__new__');
+      } else {
+        // Auto-detect containing neighborhood polygon if available
+        const containingWard = almanac.wards.find(
+          (w) => w.polygon && w.polygon.length >= 3 && pointInPolygon(pt, w.polygon)
+        );
+        setBizWardDraft(containingWard?.id || almanac.wards[0]?.id || '');
+        setPendingBizCoords(pt);
+        setBizNameDraft('');
+        setDrawMode('none');
+      }
+      return;
+    }
+
+    if (drawMode === 'place_site') {
+      if (e.button !== 0) return;
+      const pt = clientToGrid(e.clientX, e.clientY, e.shiftKey, true);
+      if (placeSiteTargetId !== '__new__') {
+        onUpdateSiteCoords(placeSiteTargetId, pt.x, pt.y);
+        onSelectEntity({ id: placeSiteTargetId, type: 'site' });
+        setDrawMode('none');
+        setPlaceSiteTargetId('__new__');
+      } else {
+        const containingWard = almanac.wards.find(
+          (w) => w.polygon && w.polygon.length >= 3 && pointInPolygon(pt, w.polygon)
+        );
+        setSiteWardDraft(containingWard?.id || almanac.wards[0]?.id || '');
+        setPendingSiteCoords(pt);
+        setSiteNameDraft('');
+        setSiteSigDraft('');
+        setDrawMode('none');
+      }
+      return;
+    }
+
+    if (drawMode !== 'none') {
+              e.preventDefault();
+              setDraftPoints((prev) => prev.slice(0, -1));
+            }
+          }}
           onMouseMove={handleSvgMouseMove}
           onMouseUp={handleSvgMouseUp}
           onMouseLeave={handleSvgMouseUp}
           onWheel={handleWheel}
         >
+          <defs>
+            <clipPath id="map-board-clip">
+              <rect x={0} y={0} width={COLS * GRID_SIZE} height={ROWS * GRID_SIZE} />
+            </clipPath>
+          </defs>
           <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
             {/* Subtle Drafting Backdrop */}
             <rect
@@ -1059,31 +1841,24 @@ export const MapView: React.FC<MapViewProps> = ({
               />
             )}
 
-            {/* 1. Base Geography Layer: Water & Parks */}
+            {/* Clipped Cartographic Layers (allows roads/water to bleed cleanly off map perimeter) */}
+            <g clipPath="url(#map-board-clip)">
+              {/* 1. Base Geography Layer: Water & Parks */}
             {showGeography && (
               <g data-bg="true">
                 {geography.parks.map((park) => {
                   const pts = park.points
                     .map((p) => `${p.x * GRID_SIZE},${p.y * GRID_SIZE}`)
                     .join(' ');
-                  const c = polygonCentroid(park.points);
                   return (
-                    <g key={park.id} pointerEvents="none">
-                      <polygon
-                        points={pts}
-                        fill="#E4EAE2"
-                        stroke="#C5D2C0"
-                        strokeWidth={1}
-                      />
-                      <text
-                        x={c.x * GRID_SIZE}
-                        y={c.y * GRID_SIZE}
-                        textAnchor="middle"
-                        className="map-park-label"
-                      >
-                        {park.name}
-                      </text>
-                    </g>
+                    <polygon
+                      key={park.id}
+                      points={pts}
+                      fill="#E4EAE2"
+                      stroke="#C5D2C0"
+                      strokeWidth={1}
+                      pointerEvents="none"
+                    />
                   );
                 })}
 
@@ -1091,33 +1866,70 @@ export const MapView: React.FC<MapViewProps> = ({
                   const pts = w.points
                     .map((p) => `${p.x * GRID_SIZE},${p.y * GRID_SIZE}`)
                     .join(' ');
+                  const isWaterSelected = selectedWaterId === w.id && drawMode === 'none';
+
                   if (w.kind === 'harbor') {
-                    const c = polygonCentroid(w.points);
                     return (
-                      <g key={w.id} pointerEvents="none">
+                      <g
+                        key={w.id}
+                        className="map-road-group"
+                        onClick={(e) => {
+                          if (drawMode !== 'none' || measureMode) return;
+                          e.stopPropagation();
+                          setSelectedRoadId(null);
+                          setSelectedWaterId(w.id);
+                        }}
+                      >
                         <polygon
                           points={pts}
                           fill="#DCE6EE"
-                          stroke="#9FB4C7"
-                          strokeWidth={1.5}
+                          stroke={isWaterSelected ? 'var(--accent)' : '#9FB4C7'}
+                          strokeWidth={isWaterSelected ? 2.5 : 1.5}
                         />
-                        <text
-                          x={c.x * GRID_SIZE + 14}
-                          y={c.y * GRID_SIZE}
-                          textAnchor="middle"
-                          className="map-water-label"
-                        >
-                          {w.name}
-                        </text>
+                        {isWaterSelected &&
+                          w.points.map((pt, vIdx) => (
+                            <circle
+                              key={`${w.id}-v-${vIdx}`}
+                              cx={pt.x * GRID_SIZE}
+                              cy={pt.y * GRID_SIZE}
+                              r={5.5}
+                              fill="#fff"
+                              stroke="var(--accent)"
+                              strokeWidth={2}
+                              className="map-vertex-handle"
+                              onMouseDown={(e) => {
+                                e.stopPropagation();
+                                draggingWaterVertexRef.current = { waterId: w.id, vertexIdx: vIdx };
+                              }}
+                            />
+                          ))}
                       </g>
                     );
                   }
+
                   return (
-                    <g key={w.id} pointerEvents="none">
+                    <g
+                      key={w.id}
+                      className="map-road-group"
+                      onClick={(e) => {
+                        if (drawMode !== 'none' || measureMode) return;
+                        e.stopPropagation();
+                        setSelectedRoadId(null);
+                        setSelectedWaterId(w.id);
+                      }}
+                    >
                       <polyline
                         points={pts}
                         fill="none"
-                        stroke="#9FB4C7"
+                        stroke="transparent"
+                        strokeWidth={16}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <polyline
+                        points={pts}
+                        fill="none"
+                        stroke={isWaterSelected ? 'var(--accent)' : '#9FB4C7'}
                         strokeWidth={10}
                         strokeLinecap="round"
                         strokeLinejoin="round"
@@ -1130,115 +1942,104 @@ export const MapView: React.FC<MapViewProps> = ({
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
+                      {isWaterSelected &&
+                        w.points.map((pt, vIdx) => (
+                          <circle
+                            key={`${w.id}-v-${vIdx}`}
+                            cx={pt.x * GRID_SIZE}
+                            cy={pt.y * GRID_SIZE}
+                            r={5.5}
+                            fill="#fff"
+                            stroke="var(--accent)"
+                            strokeWidth={2}
+                            className="map-vertex-handle"
+                            onMouseDown={(e) => {
+                              e.stopPropagation();
+                              draggingWaterVertexRef.current = { waterId: w.id, vertexIdx: vIdx };
+                            }}
+                          />
+                        ))}
                     </g>
                   );
                 })}
               </g>
             )}
 
-            {/* 2. Arterial Roads & Corridors (underneath wards & pins) */}
-            {showRoads &&
-              geography.roads.map((road) => {
-                if (road.points.length < 2) return null;
-                const ptsStr = road.points
-                  .map((p) => `${p.x * GRID_SIZE},${p.y * GRID_SIZE}`)
-                  .join(' ');
-                const isRoadSelected = selectedRoadId === road.id && drawMode === 'none';
-                const midIdx = Math.floor((road.points.length - 1) / 2);
-                const pA = road.points[midIdx];
-                const pB = road.points[midIdx + 1] || pA;
-                const labelX = ((pA.x + pB.x) / 2) * GRID_SIZE;
-                const labelY = ((pA.y + pB.y) / 2) * GRID_SIZE - 8;
-
-                return (
-                  <g
-                    key={road.id}
-                    className="map-road-group"
-                    onClick={(e) => {
-                      if (drawMode !== 'none' || measureMode) return;
-                      e.stopPropagation();
-                      setSelectedRoadId(road.id);
-                    }}
-                  >
-                    {/* Invisible wider hit target for easy selection */}
+            {/* 2. Arterial Roads & Corridors — Two-pass interlining (casings first, then inner fills) */}
+            {showRoads && (
+              <g>
+                {/* Pass 1: All Road Casings */}
+                {geography.roads.map((road) => {
+                  if (road.points.length < 2) return null;
+                  const ptsStr = road.points
+                    .map((p) => `${p.x * GRID_SIZE},${p.y * GRID_SIZE}`)
+                    .join(' ');
+                  const isRoadSelected = selectedRoadId === road.id && drawMode === 'none';
+                  return (
                     <polyline
+                      key={`casing-${road.id}`}
                       points={ptsStr}
                       fill="none"
-                      stroke="transparent"
-                      strokeWidth={14}
+                      stroke={
+                        isRoadSelected
+                          ? 'var(--accent)'
+                          : road.tier === 'primary'
+                          ? '#BDBDBD'
+                          : '#CECECE'
+                      }
+                      strokeWidth={road.tier === 'primary' ? 8 : 5}
                       strokeLinecap="round"
                       strokeLinejoin="round"
+                      pointerEvents="none"
                     />
-                    {road.tier === 'primary' ? (
-                      <>
-                        <polyline
-                          points={ptsStr}
-                          fill="none"
-                          stroke={isRoadSelected ? 'var(--accent)' : '#BDBDBD'}
-                          strokeWidth={8}
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                        <polyline
-                          points={ptsStr}
-                          fill="none"
-                          stroke="#FAFAFA"
-                          strokeWidth={5}
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </>
-                    ) : (
+                  );
+                })}
+
+                {/* Pass 2: All Road Inner Fills (interlines seamlessly at every intersection) */}
+                {geography.roads.map((road) => {
+                  if (road.points.length < 2) return null;
+                  const ptsStr = road.points
+                    .map((p) => `${p.x * GRID_SIZE},${p.y * GRID_SIZE}`)
+                    .join(' ');
+                  return (
+                    <g
+                      key={`fill-${road.id}`}
+                      className="map-road-group"
+                      onClick={(e) => {
+                        if (drawMode !== 'none' || measureMode) return;
+                        e.stopPropagation();
+                        setSelectedWaterId(null);
+                        setSelectedRoadId(road.id);
+                      }}
+                    >
                       <polyline
                         points={ptsStr}
                         fill="none"
-                        stroke={isRoadSelected ? 'var(--accent)' : '#D9D9D9'}
-                        strokeWidth={3.5}
+                        stroke="transparent"
+                        strokeWidth={14}
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
-                    )}
+                      <polyline
+                        points={ptsStr}
+                        fill="none"
+                        stroke="#FAFAFA"
+                        strokeWidth={road.tier === 'primary' ? 5 : 2.75}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </g>
+                  );
+                })}
+              </g>
+            )}
 
-                    <text
-                      x={labelX}
-                      y={labelY}
-                      textAnchor="middle"
-                      className="map-road-label"
-                      pointerEvents="none"
-                    >
-                      {road.name}
-                    </text>
-
-                    {/* Vertex handles shown ONLY when road is selected & not drawing */}
-                    {isRoadSelected &&
-                      road.points.map((pt, vIdx) => (
-                        <circle
-                          key={`${road.id}-v-${vIdx}`}
-                          cx={pt.x * GRID_SIZE}
-                          cy={pt.y * GRID_SIZE}
-                          r={5.5}
-                          fill="#fff"
-                          stroke="var(--accent)"
-                          strokeWidth={2}
-                          className="map-vertex-handle"
-                          onMouseDown={(e) => {
-                            e.stopPropagation();
-                            draggingRoadVertexRef.current = { roadId: road.id, vertexIdx: vIdx };
-                          }}
-                        />
-                      ))}
-                  </g>
-                );
-              })}
-
-            {/* 3. Ward Boundary Polygons */}
+            {/* 3. Ward Boundary Polygons (watermarks rendered in Top Label Layer) */}
             {showWards &&
               almanac.wards.map((w) => {
                 const isSelected = selectedEntity?.id === w.id;
                 const hasPoly = w.polygon && w.polygon.length >= 3;
                 const tint = getWardTint(w.zoning);
-                const labelX = (w.mapX ?? 10) * GRID_SIZE;
-                const labelY = (w.mapY ?? 10) * GRID_SIZE;
 
                 return (
                   <g
@@ -1281,21 +2082,81 @@ export const MapView: React.FC<MapViewProps> = ({
                         strokeDasharray="6 4"
                       />
                     ) : null}
-
-                    {typeof w.mapX === 'number' && typeof w.mapY === 'number' && (
-                      <text
-                        x={labelX}
-                        y={labelY}
-                        textAnchor="middle"
-                        className={`map-ward-watermark ${isSelected ? 'selected' : ''}`}
-                        pointerEvents="none"
-                      >
-                        {w.name.toUpperCase()}
-                      </text>
-                    )}
                   </g>
                 );
               })}
+
+            {/* Close clipped map group */}
+            </g>
+
+            {/* Selected Road Vertex & Midpoint Handles (rendered above clip so off-edge handles stay draggable) */}
+            {showRoads &&
+              selectedRoad &&
+              drawMode === 'none' &&
+              selectedRoad.points.length >= 2 && (
+                <g>
+                  {selectedRoad.points.slice(0, -1).map((pt, segIdx) => {
+                    const nextPt = selectedRoad.points[segIdx + 1];
+                    const mid = {
+                      x: Number(((pt.x + nextPt.x) / 2).toFixed(2)),
+                      y: Number(((pt.y + nextPt.y) / 2).toFixed(2)),
+                    };
+                    return (
+                      <g
+                        key={`${selectedRoad.id}-mid-${segIdx}`}
+                        className="map-midpoint-handle"
+                        transform={`translate(${mid.x * GRID_SIZE}, ${mid.y * GRID_SIZE})`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleInsertRoadVertex(selectedRoad.id, segIdx, mid);
+                        }}
+                      >
+                        <circle
+                          r={5}
+                          fill="#FAFAFA"
+                          stroke="var(--accent)"
+                          strokeWidth={1.25}
+                          opacity={0.85}
+                        />
+                        <text
+                          y={3}
+                          textAnchor="middle"
+                          fontSize="9"
+                          fontWeight="700"
+                          fill="var(--accent)"
+                        >
+                          +
+                        </text>
+                      </g>
+                    );
+                  })}
+                  {selectedRoad.points.map((pt, vIdx) => (
+                    <circle
+                      key={`${selectedRoad.id}-v-${vIdx}`}
+                      cx={pt.x * GRID_SIZE}
+                      cy={pt.y * GRID_SIZE}
+                      r={5.5}
+                      fill="#fff"
+                      stroke="var(--accent)"
+                      strokeWidth={2}
+                      className="map-vertex-handle"
+                      onMouseDown={(e) => {
+                        if (e.button === 2) return;
+                        e.stopPropagation();
+                        draggingRoadVertexRef.current = {
+                          roadId: selectedRoad.id,
+                          vertexIdx: vIdx,
+                        };
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleDeleteRoadVertex(selectedRoad.id, vIdx);
+                      }}
+                    />
+                  ))}
+                </g>
+              )}
 
             {/* 4. Transit Lines Layer (OFF by default) */}
             {showTransit &&
@@ -1413,9 +2274,6 @@ export const MapView: React.FC<MapViewProps> = ({
                       >
                         {instBadgeChar(node.category)}
                       </text>
-                      <text y={23} textAnchor="middle" className="map-inst-label">
-                        {node.name}
-                      </text>
                     </g>
                   );
                 })}
@@ -1470,27 +2328,252 @@ export const MapView: React.FC<MapViewProps> = ({
                           strokeWidth={isSelected ? 2 : 1.25}
                         />
                       )}
-                      <text
-                        y={19}
-                        textAnchor="middle"
-                        className={`map-biz-label ${isInactive ? 'inactive' : ''}`}
-                      >
-                        {node.name}
-                      </text>
                     </g>
                   );
                 })}
 
-            {/* Active Draw Preview (Road or Ward Polygon) */}
+            {/* 7. Miscellaneous Sites Pins (houses of interest, landmarks, ruins, etc.) */}
+            {showSites &&
+              placedNodes
+                .filter((n) => n.type === 'site')
+                .map((node) => {
+                  const cx = node.x * GRID_SIZE;
+                  const cy = node.y * GRID_SIZE;
+                  const isSelected = selectedEntity?.id === node.id;
+                  const isMeasured = measurePins.includes(node.id);
+                  return (
+                    <g
+                      key={node.id}
+                      className="map-node"
+                      transform={`translate(${cx}, ${cy})`}
+                      onMouseDown={(e) => {
+                        e.stopPropagation();
+                        if (!measureMode && drawMode === 'none') {
+                          draggingPinRef.current = {
+                            id: node.id,
+                            type: 'site',
+                            moved: false,
+                          };
+                        }
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (!draggingPinRef.current?.moved) handlePinClick(node);
+                      }}
+                    >
+                      <circle
+                        r={6.5}
+                        fill={isMeasured ? 'var(--accent-warn)' : '#FAFAFA'}
+                        stroke={isSelected ? 'var(--accent)' : '#5C5C5C'}
+                        strokeWidth={isSelected ? 2.25 : 1.5}
+                      />
+                      <circle
+                        r={2.4}
+                        fill={isMeasured ? '#fff' : isSelected ? 'var(--accent)' : '#5C5C5C'}
+                      />
+                    </g>
+                  );
+                })}
+
+            {/* 8. Top Collision-Free Label Layer (rendered above all roads, water, and pins) */}
+            {(() => {
+              const place = createLabelPlacer();
+              return (
+                <g pointerEvents="none">
+                  {showInstitutions &&
+                    placedNodes
+                      .filter((n) => n.type === 'institution')
+                      .map((node) => {
+                        const pos = place(node.x * GRID_SIZE, node.y * GRID_SIZE + 23, node.name, 6.2, 13);
+                        return (
+                          <text
+                            key={`lbl-inst-${node.id}`}
+                            x={pos.x}
+                            y={pos.y}
+                            textAnchor="middle"
+                            className="map-inst-label"
+                          >
+                            {node.name}
+                          </text>
+                        );
+                      })}
+
+                  {showBusinesses &&
+                    placedNodes
+                      .filter((n) => n.type === 'business')
+                      .map((node) => {
+                        const isInactive =
+                          node.bizStatus === 'closed' || node.bizStatus === 'vacant';
+                        const pos = place(node.x * GRID_SIZE, node.y * GRID_SIZE + 19, node.name, 6.0, 12);
+                        return (
+                          <text
+                            key={`lbl-biz-${node.id}`}
+                            x={pos.x}
+                            y={pos.y}
+                            textAnchor="middle"
+                            className={`map-biz-label ${isInactive ? 'inactive' : ''}`}
+                          >
+                            {node.name}
+                          </text>
+                        );
+                      })}
+
+                  {showSites &&
+                    placedNodes
+                      .filter((n) => n.type === 'site')
+                      .map((node) => {
+                        const pos = place(node.x * GRID_SIZE, node.y * GRID_SIZE + 18, node.name, 6.0, 12);
+                        return (
+                          <text
+                            key={`lbl-site-${node.id}`}
+                            x={pos.x}
+                            y={pos.y}
+                            textAnchor="middle"
+                            className="map-site-label"
+                          >
+                            {node.name}
+                          </text>
+                        );
+                      })}
+
+                  {showWards &&
+                    almanac.wards.map((w) => {
+                      if (typeof w.mapX !== 'number' || typeof w.mapY !== 'number') return null;
+                      const isSelected = selectedEntity?.id === w.id;
+                      const pos = place(
+                        w.mapX * GRID_SIZE,
+                        w.mapY * GRID_SIZE,
+                        w.name.toUpperCase(),
+                        8.2,
+                        15
+                      );
+                      return (
+                        <text
+                          key={`lbl-ward-${w.id}`}
+                          x={pos.x}
+                          y={pos.y}
+                          textAnchor="middle"
+                          className={`map-ward-watermark ${isSelected ? 'selected' : ''}`}
+                        >
+                          {w.name.toUpperCase()}
+                        </text>
+                      );
+                    })}
+
+                  {showRoads &&
+                    geography.roads.map((road) => {
+                      if (road.points.length < 2) return null;
+                      const midIdx = Math.floor((road.points.length - 1) / 2);
+                      const pA = road.points[midIdx];
+                      const pB = road.points[midIdx + 1] || pA;
+                      const rawX = Math.max(
+                        45,
+                        Math.min(COLS * GRID_SIZE - 45, ((pA.x + pB.x) / 2) * GRID_SIZE)
+                      );
+                      const rawY = Math.max(
+                        18,
+                        Math.min(ROWS * GRID_SIZE - 12, ((pA.y + pB.y) / 2) * GRID_SIZE - 9)
+                      );
+                      const pos = place(rawX, rawY, road.name, 6.0, 12);
+                      return (
+                        <text
+                          key={`lbl-road-${road.id}`}
+                          x={pos.x}
+                          y={pos.y}
+                          textAnchor="middle"
+                          className="map-road-label"
+                        >
+                          {road.name}
+                        </text>
+                      );
+                    })}
+
+                  {showGeography &&
+                    geography.water.map((w) => {
+                      if (w.points.length === 0) return null;
+                      let rawX: number;
+                      let rawY: number;
+                      if (w.kind === 'harbor') {
+                        const c = polygonCentroid(w.points);
+                        rawX = c.x * GRID_SIZE + 14;
+                        rawY = c.y * GRID_SIZE;
+                      } else {
+                        const midIdx = Math.floor((w.points.length - 1) / 2);
+                        const pA = w.points[midIdx];
+                        const pB = w.points[midIdx + 1] || pA;
+                        rawX = ((pA.x + pB.x) / 2) * GRID_SIZE;
+                        rawY = ((pA.y + pB.y) / 2) * GRID_SIZE - 10;
+                      }
+                      const pos = place(rawX, rawY, w.name, 6.5, 13);
+                      return (
+                        <text
+                          key={`lbl-water-${w.id}`}
+                          x={pos.x}
+                          y={pos.y}
+                          textAnchor="middle"
+                          className="map-water-label"
+                        >
+                          {w.name}
+                        </text>
+                      );
+                    })}
+
+                  {showGeography &&
+                    geography.parks.map((park) => {
+                      if (park.points.length === 0) return null;
+                      const c = polygonCentroid(park.points);
+                      const pos = place(c.x * GRID_SIZE, c.y * GRID_SIZE, park.name, 5.8, 12);
+                      return (
+                        <text
+                          key={`lbl-park-${park.id}`}
+                          x={pos.x}
+                          y={pos.y}
+                          textAnchor="middle"
+                          className="map-park-label"
+                        >
+                          {park.name}
+                        </text>
+                      );
+                    })}
+                </g>
+              );
+            })()}
+
+            {/* Pending New Business or Site Pin Preview */}
+            {(pendingBizCoords || pendingSiteCoords) && (
+              <g
+                transform={`translate(${(pendingBizCoords || pendingSiteCoords)!.x * GRID_SIZE}, ${
+                  (pendingBizCoords || pendingSiteCoords)!.y * GRID_SIZE
+                })`}
+                pointerEvents="none"
+              >
+                <polygon
+                  points="0,-8 8,0 0,8 -8,0"
+                  fill="var(--accent-warn)"
+                  stroke="#fff"
+                  strokeWidth={1.5}
+                />
+                <circle
+                  r={13}
+                  fill="none"
+                  stroke="var(--accent-warn)"
+                  strokeWidth={1.5}
+                  strokeDasharray="3 2"
+                />
+              </g>
+            )}
+
+            {/* Active Draw Preview (Road, Water, or Ward Polygon) */}
             {drawMode !== 'none' && draftPoints.length > 0 && (
               <g pointerEvents="none">
-                {drawMode === 'ward' && draftPoints.length >= 3 && (
+                {((drawMode === 'ward' && draftPoints.length >= 3) ||
+                  (drawMode === 'water' && waterKindDraft === 'harbor' && draftPoints.length >= 3)) && (
                   <polygon
                     points={draftPoints
                       .map((p) => `${p.x * GRID_SIZE},${p.y * GRID_SIZE}`)
                       .join(' ')}
-                    fill="rgba(180, 83, 9, 0.08)"
-                    stroke="var(--accent-warn)"
+                    fill={drawMode === 'water' ? 'rgba(159, 180, 199, 0.35)' : 'rgba(180, 83, 9, 0.08)'}
+                    stroke={drawMode === 'water' ? '#4B6A82' : 'var(--accent-warn)'}
                     strokeWidth={1.5}
                     strokeDasharray="5 3"
                   />
@@ -1500,8 +2583,10 @@ export const MapView: React.FC<MapViewProps> = ({
                     .map((p) => `${p.x * GRID_SIZE},${p.y * GRID_SIZE}`)
                     .join(' ')}
                   fill="none"
-                  stroke="var(--accent-warn)"
-                  strokeWidth={2.5}
+                  stroke={drawMode === 'water' ? '#4B6A82' : 'var(--accent-warn)'}
+                  strokeWidth={drawMode === 'water' && waterKindDraft === 'river' ? 7 : 2.5}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
                 />
                 {cursorPt && (
                   <line
@@ -1509,7 +2594,7 @@ export const MapView: React.FC<MapViewProps> = ({
                     y1={draftPoints[draftPoints.length - 1].y * GRID_SIZE}
                     x2={cursorPt.x * GRID_SIZE}
                     y2={cursorPt.y * GRID_SIZE}
-                    stroke="var(--accent-warn)"
+                    stroke={drawMode === 'water' ? '#4B6A82' : 'var(--accent-warn)'}
                     strokeWidth={2}
                     strokeDasharray="4 4"
                   />
@@ -1521,10 +2606,21 @@ export const MapView: React.FC<MapViewProps> = ({
                     cy={p.y * GRID_SIZE}
                     r={4.5}
                     fill="#fff"
-                    stroke="var(--accent-warn)"
+                    stroke={drawMode === 'water' ? '#4B6A82' : 'var(--accent-warn)'}
                     strokeWidth={2}
                   />
                 ))}
+                {snapPreviewPt && (
+                  <circle
+                    cx={snapPreviewPt.x * GRID_SIZE}
+                    cy={snapPreviewPt.y * GRID_SIZE}
+                    r={9}
+                    fill="none"
+                    stroke="var(--accent)"
+                    strokeWidth={1.75}
+                    strokeDasharray="3 2"
+                  />
+                )}
               </g>
             )}
           </g>

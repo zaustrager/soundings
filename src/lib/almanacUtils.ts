@@ -6,6 +6,7 @@ import type {
   EntityKind,
   EraDefinition,
   InstitutionCategory,
+  SiteCategory,
   UnfiledReference,
   Ward,
 } from '../types/soundings';
@@ -52,6 +53,8 @@ export function resolveToken(
         return { resolved: String(almanac.institutions.length), found: true };
       case 'business_count':
         return { resolved: String((almanac.businesses || []).length), found: true };
+      case 'site_count':
+        return { resolved: String((almanac.sites || []).length), found: true };
       case 'founded_year':
         return { resolved: String(almanac.city.foundedYear), found: true };
       case 'name':
@@ -135,6 +138,23 @@ export function resolveToken(
     }
   }
 
+  if (scope === 'site' && third) {
+    const site = (almanac.sites || []).find((s) => s.id === second);
+    if (!site) return { resolved: `{{${tokenExpr}}}`, found: false };
+    switch (third) {
+      case 'category':
+        return { resolved: site.category, found: true };
+      case 'year_built':
+        return { resolved: site.yearBuilt != null ? String(site.yearBuilt) : '—', found: true };
+      case 'significance':
+        return { resolved: site.significance || '—', found: true };
+      case 'name':
+        return { resolved: site.name, found: true };
+      default:
+        return { resolved: `{{${tokenExpr}}}`, found: false };
+    }
+  }
+
   return { resolved: `{{${tokenExpr}}}`, found: false };
 }
 
@@ -152,6 +172,11 @@ export function getAllEntities(almanac: AlmanacData): EntityIndexEntry[] {
       id: b.id,
       name: b.name,
       type: 'business' as const,
+    })),
+    ...(almanac.sites || []).map((s) => ({
+      id: s.id,
+      name: s.name,
+      type: 'site' as const,
     })),
     ...(almanac.stubs || []).map((s) => ({ id: s.id, name: s.name, type: 'stub' as const })),
   ];
@@ -474,6 +499,15 @@ export const SECTOR_LABELS: Record<BusinessSector, string> = {
   other: 'Other',
 };
 
+export const SITE_CATEGORY_LABELS: Record<SiteCategory, string> = {
+  residence: 'Residence / House',
+  landmark: 'Historic Landmark',
+  ruin: 'Ruin / Former Site',
+  natural: 'Natural Feature',
+  civic_site: 'Civic / Memorial',
+  other: 'Other Site',
+};
+
 export const CATEGORY_LABELS: Record<InstitutionCategory, string> = {
   school: 'Public School',
   fire_station: 'Fire Station',
@@ -500,6 +534,11 @@ export const DOSSIER_SCRAPS: { id: string; label: string; template: string }[] =
     id: 'notice',
     label: 'Notice Board Item',
     template: `\n\n> **Notice Board Posting**\n> *Posted at:* [Location] · *Effective:* [Date]\n> Notice of meeting / seasonal schedule / civic announcement.\n`,
+  },
+  {
+    id: 'freeform',
+    label: 'Freeform Note',
+    template: `\n\n### Field Note (${new Date().toISOString().slice(0, 10)})\n- \n`,
   },
 ];
 
@@ -596,12 +635,16 @@ export function buildStandaloneDossierMarkdown(
     entityType === 'business'
       ? (almanac.businesses || []).find((b) => b.id === entityId)
       : undefined;
+  const site =
+    entityType === 'site'
+      ? (almanac.sites || []).find((s) => s.id === entityId)
+      : undefined;
   const stub =
     entityType === 'stub'
       ? (almanac.stubs || []).find((s) => s.id === entityId)
       : undefined;
 
-  const title = ward?.name || inst?.name || biz?.name || stub?.name || entityId;
+  const title = ward?.name || inst?.name || biz?.name || site?.name || stub?.name || entityId;
   const updated = new Date().toISOString().slice(0, 10);
 
   const factsLines: string[] = [
@@ -634,6 +677,11 @@ export function buildStandaloneDossierMarkdown(
     if (biz.closedYear != null) factsLines.push(`closed_year: ${biz.closedYear}`);
     if (biz.employees != null) factsLines.push(`employees: ${biz.employees}`);
     if (biz.owner) factsLines.push(`owner: "${biz.owner}"`);
+  } else if (site) {
+    factsLines.push(`category: ${site.category}`);
+    factsLines.push(`ward_id: ${site.wardId}`);
+    if (site.yearBuilt != null) factsLines.push(`year_built: ${site.yearBuilt}`);
+    if (site.significance) factsLines.push(`significance: "${site.significance}"`);
   }
   factsLines.push(`---`, ``);
 
@@ -653,7 +701,13 @@ export function buildStandaloneDossierMarkdown(
     }
   );
 
-  return `${factsLines.join('\n')}${processed.trim()}\n`;
+  const notesBlock =
+    ward?.notes || inst?.notes || biz?.notes || site?.notes || stub?.notes || '';
+  const notesPrefix = notesBlock.trim()
+    ? `## General Notes\n\n${notesBlock.trim()}\n\n---\n\n`
+    : '';
+
+  return `${factsLines.join('\n')}${notesPrefix}${processed.trim()}\n`;
 }
 
 export function buildCitySummaryMarkdown(almanac: AlmanacData): string {
@@ -1022,7 +1076,7 @@ export interface BrokenTokenIssue {
 export interface DanglingWardRefIssue {
   id: string;
   name: string;
-  kind: 'institution' | 'business';
+  kind: 'institution' | 'business' | 'site';
   missingWardId: string;
 }
 
@@ -1042,6 +1096,7 @@ export function runCityIntegrityCheck(
     ...almanac.wards.map((w) => w.id),
     ...almanac.institutions.map((i) => i.id),
     ...(almanac.businesses || []).map((b) => b.id),
+    ...(almanac.sites || []).map((s) => s.id),
     ...(almanac.stubs || []).map((s) => s.id),
     ...almanac.timeline.map((t) => t.id),
   ]);
@@ -1092,6 +1147,16 @@ export function runCityIntegrityCheck(
         name: biz.name,
         kind: 'business',
         missingWardId: biz.wardId,
+      });
+    }
+  }
+  for (const site of almanac.sites || []) {
+    if (!site.archived && site.wardId && !wardIds.has(site.wardId)) {
+      danglingWardRefs.push({
+        id: site.id,
+        name: site.name,
+        kind: 'site',
+        missingWardId: site.wardId,
       });
     }
   }

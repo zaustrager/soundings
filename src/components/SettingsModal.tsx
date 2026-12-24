@@ -35,9 +35,16 @@ interface SettingsModalProps {
   onOpenUnfiled: () => void;
   onDeleteOrphanDossier: (entityId: string) => void;
   onArchiveOrphanDossier: (entityId: string) => void;
-  onReassignDanglingWard: (kind: 'institution' | 'business', id: string, newWardId: string) => void;
-  onRestoreArchived: (kind: 'ward' | 'institution' | 'business', id: string) => void;
-  onDeleteArchivedPermanently: (kind: 'ward' | 'institution' | 'business', id: string) => void;
+  onReassignDanglingWard: (
+    kind: 'institution' | 'business' | 'site',
+    id: string,
+    newWardId: string
+  ) => void;
+  onRestoreArchived: (kind: 'ward' | 'institution' | 'business' | 'site', id: string) => void;
+  onDeleteArchivedPermanently: (
+    kind: 'ward' | 'institution' | 'business' | 'site',
+    id: string
+  ) => void;
   onRestoreCityComplete: (slug: string) => void;
 }
 
@@ -101,7 +108,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [isOpen, almanac.city.slug]);
 
   const archivedItems = useMemo(() => {
-    const items: { kind: 'ward' | 'institution' | 'business'; id: string; name: string }[] = [];
+    const items: {
+      kind: 'ward' | 'institution' | 'business' | 'site';
+      id: string;
+      name: string;
+    }[] = [];
     for (const w of almanac.wards) {
       if (w.archived) items.push({ kind: 'ward', id: w.id, name: w.name });
     }
@@ -111,8 +122,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     for (const b of almanac.businesses || []) {
       if (b.archived) items.push({ kind: 'business', id: b.id, name: b.name });
     }
+    for (const s of almanac.sites || []) {
+      if (s.archived) items.push({ kind: 'site', id: s.id, name: s.name });
+    }
     return items;
-  }, [almanac.wards, almanac.institutions, almanac.businesses]);
+  }, [almanac.wards, almanac.institutions, almanac.businesses, almanac.sites]);
 
   if (!isOpen) return null;
 
